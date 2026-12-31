@@ -1,15 +1,14 @@
 'use client'
 
-// One placard on the Restrooms page: whole room or a stall, what it asks, whether
-// it's being used, a test run, and what to do when it goes missing or gets damaged.
+// One placard on a restroom card: what it covers and asks, whether it's being used, a
+// test run, and what to do when it goes missing or gets damaged. Changing it is in
+// RestroomEditor.
 
 import { useState } from 'react'
-import { Nfc, Pencil, QrCode } from 'lucide-react'
-import PlacardOptions from '@/components/placards/PlacardOptions'
-import { fromOptions, optionsError, stepsLabel, toOptions } from '@/components/placards/position'
+import { stepsLabel } from '@/components/placards/position'
 import { timeAgo } from './format'
 
-const LINK  = 'text-xs text-stone-600 underline underline-offset-2 decoration-stone-300 hover:text-stone-900 hover:decoration-stone-500 transition-colors disabled:opacity-50'
+const LINK  = 'py-1 text-sm text-stone-600 underline underline-offset-2 decoration-stone-300 hover:text-stone-900 hover:decoration-stone-500 transition-colors disabled:opacity-50'
 const SMALL = 'rounded-lg border border-stone-300 bg-white hover:border-stone-400 px-3 py-1.5 text-sm text-stone-700 transition-colors disabled:opacity-50'
 
 function problemText(p) {
@@ -25,15 +24,26 @@ function problemText(p) {
   return 'Taken out of service by Cleanpulse.'
 }
 
-export default function PlacardRow({ placard, locations, onMove, onEdit, onTest, onReport, onRestore }) {
-  const [open, setOpen]         = useState(null)          // null | 'edit' | 'problem'
-  const [options, setOptions]   = useState(() => toOptions(placard))
-  const [busy, setBusy]         = useState(false)
-  const [error, setError]       = useState('')
+function Facts({ rows }) {
+  return (
+    <dl className="mt-1.5 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+      {rows.map(([term, value]) => (
+        <div key={term} className="contents">
+          <dt className="text-stone-500">{term}</dt>
+          <dd className="min-w-0 text-stone-900">{value}</dd>
+        </div>
+      ))}
+    </dl>
+  )
+}
+
+/** `linkTo`: for a placard with no restroom, the ones it can be put in. */
+export default function PlacardRow({ placard, linkTo, onMove, onTest, onReport, onRestore }) {
+  const [reporting, setReporting] = useState(false)      // "what happened?" is open
+  const [busy, setBusy]           = useState(false)
+  const [error, setError]         = useState('')
 
   const retired = !!placard.retired_at
-  const others  = locations.filter(l => l.id !== placard.location?.id)
-  const Icon    = placard.has_nfc ? Nfc : QrCode
   const used    = placard.last_used_at && timeAgo(placard.last_used_at)
 
   const run = async (fn) => {
@@ -41,7 +51,7 @@ export default function PlacardRow({ placard, locations, onMove, onEdit, onTest,
     setError('')
     try {
       await fn()
-      setOpen(null)
+      setReporting(false)
     } catch (err) {
       setError(err?.response?.data?.detail || 'Couldn’t save that. Try again.')
     } finally {
@@ -49,46 +59,22 @@ export default function PlacardRow({ placard, locations, onMove, onEdit, onTest,
     }
   }
 
-  const save = (e) => {
-    e.preventDefault()
-    if (optionsError(options)) return setError(optionsError(options))
-    run(() => onEdit(placard, fromOptions(options)))
-  }
-
   return (
     <li className="py-3 text-sm">
-      <div className="flex items-center gap-2">
-        <Icon className="w-4 h-4 text-stone-400 shrink-0" aria-hidden />
-        {placard.location && (
-          <span className="min-w-0 truncate font-medium text-stone-900">{placard.position || 'Whole room'}</span>
-        )}
-        {/* In service with a restroom, the code sits on the line below: no room for both on a phone */}
-        {(!placard.location || retired || placard.problem) && (
-          <span className="shrink-0 font-mono tracking-wide text-xs text-stone-500">{placard.short_code}</span>
-        )}
-        {!retired && (
-          <button onClick={() => { setOptions(toOptions(placard)); setError(''); setOpen(open === 'edit' ? null : 'edit') }}
-            aria-label={`Change what ${placard.short_code} covers and asks`} aria-expanded={open === 'edit'}
-            className="shrink-0 p-1 rounded text-stone-400 hover:text-stone-800">
-            <Pencil className="w-3.5 h-3.5" />
-          </button>
-        )}
-        {!retired && others.length > 0 && (
-          <select
-            aria-label={`Move ${placard.short_code}`}
-            value=""
-            disabled={busy}
-            onChange={e => run(() => onMove(placard, e.target.value))}
-            className="ml-auto min-w-0 max-w-[40%] rounded-lg border border-stone-300 bg-white px-2 py-1 text-xs text-stone-700 disabled:opacity-50"
-          >
-            <option value="" disabled>Move to…</option>
-            {others.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
-          </select>
-        )}
-      </div>
+      <p className="font-medium text-stone-900">
+        {placard.location ? placard.position || 'Whole room' : 'Placard'}
+      </p>
+      <Facts rows={[
+        ['Code', <span key="code" className="font-mono tracking-wide">{placard.short_code}</span>],
+        ...(retired ? [] : [
+          ['Asks for', stepsLabel(placard)],
+          ['Works by', placard.has_nfc ? 'QR scan or tap' : 'QR scan'],
+          ['Last used', used || 'Not yet'],
+        ]),
+      ]} />
 
-      {(retired || placard.problem) ? (
-        <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-amber-950">
+      {(retired || placard.problem) && (
+        <div data-card-control className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-amber-950">
           <p>{problemText(placard)}</p>
           {placard.problem === 'missing' && placard.last_used_at > placard.retired_at && (
             <p className="mt-1 font-medium">Someone scanned or tapped it {used}.</p>
@@ -106,39 +92,33 @@ export default function PlacardRow({ placard, locations, onMove, onEdit, onTest,
             </div>
           )}
         </div>
-      ) : (
-        <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
-          <span className="text-xs text-stone-500">
-            {placard.location && <><span className="font-mono tracking-wide">{placard.short_code}</span> · </>}
-            {stepsLabel(placard)} · {placard.has_nfc ? 'QR + tap' : 'QR only'} · {used ? `last used ${used}` : 'not used yet'}
-          </span>
+      )}
+
+      {!retired && (
+        <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1">
           {placard.location && (
             <button disabled={busy} onClick={() => run(() => onTest(placard))} aria-label={`Test ${placard.short_code}`} className={LINK}>
               Test
             </button>
           )}
-          <button onClick={() => setOpen(open === 'problem' ? null : 'problem')} aria-expanded={open === 'problem'} className={LINK}>
-            Missing or damaged?
-          </button>
+          {!placard.problem && (
+            <button onClick={() => setReporting(!reporting)} aria-expanded={reporting} className={LINK}>
+              Missing or damaged?
+            </button>
+          )}
+          {linkTo?.length > 0 && (
+            <select aria-label={`Link ${placard.short_code} to a restroom`} value="" disabled={busy}
+              onChange={e => run(() => onMove(placard, e.target.value))}
+              className="ml-auto rounded-lg border border-stone-300 bg-white px-2 py-1.5 text-sm text-stone-700 disabled:opacity-50">
+              <option value="" disabled>Link to…</option>
+              {linkTo.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
+            </select>
+          )}
         </div>
       )}
 
-      {open === 'edit' && (
-        <form onSubmit={save}
-          className="mt-2 rounded-lg border border-stone-200 bg-stone-50 p-3">
-          <PlacardOptions id={`edit-${placard.id}`} value={options} onChange={setOptions} />
-          <div className="mt-3 flex gap-2">
-            <button type="submit" disabled={busy}
-              className="bg-brand hover:bg-brand-hover text-white rounded-lg px-3 py-1.5 text-sm font-medium transition-colors disabled:opacity-50">
-              {busy ? 'Saving…' : 'Save'}
-            </button>
-            <button type="button" onClick={() => setOpen(null)} className="px-2 text-sm text-stone-500 hover:text-stone-900">Cancel</button>
-          </div>
-        </form>
-      )}
-
-      {open === 'problem' && (
-        <div className="mt-2 rounded-lg border border-stone-200 bg-stone-50 p-3">
+      {reporting && (
+        <div data-card-control className="mt-2 cursor-default rounded-lg border border-stone-200 bg-stone-50 p-3">
           <p className="font-medium text-stone-900">What happened to {placard.position || placard.short_code}?</p>
           <div className="mt-2 grid gap-2">
             <button disabled={busy} onClick={() => run(() => onReport(placard, 'missing'))} className={`${SMALL} text-left`}>
@@ -151,7 +131,7 @@ export default function PlacardRow({ placard, locations, onMove, onEdit, onTest,
             </button>
           </div>
           <p className="mt-2 text-xs text-stone-600">Either way, we’ll email you about sending a new one.</p>
-          <button type="button" onClick={() => setOpen(null)} className="mt-2 text-sm text-stone-500 hover:text-stone-900">Cancel</button>
+          <button type="button" onClick={() => setReporting(false)} className="mt-2 text-sm text-stone-500 hover:text-stone-900">Cancel</button>
         </div>
       )}
 

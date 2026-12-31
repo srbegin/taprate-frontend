@@ -1,7 +1,7 @@
 'use client'
 
-// Whole room or a stall, and which steps the placard asks. Used when setting a
-// placard up and when editing it on Restrooms. State shape: position.js toOptions().
+// Whole room or a stall, and which steps the placard asks (the rating or the issues
+// always stays on; comments are extra). Used at setup and when editing on Restrooms. State shape: position.js toOptions().
 
 import { useState } from 'react'
 import Toggle from '@platform/shared/ui/Toggle'
@@ -15,15 +15,16 @@ const KINDS = [
 const STEPS = [
   { field: 'ask_rating', label: 'Rating', hint: 'How clean is it?' },
   { field: 'ask_issues', label: 'Issues', hint: 'What needs attention?' },
+  { field: 'ask_comments', label: 'Comments', hint: 'An optional written note' },
 ]
 
 export default function PlacardOptions({ id, value, onChange }) {
-  const [blocked, setBlocked] = useState(false)      // tried to turn the last step off
+  const [blocked, setBlocked] = useState(false)      // tried to turn off both the rating and the issues
   const set = (fields) => { setBlocked(false); onChange({ ...value, ...fields }) }
 
   const toggle = (field, on) => {
-    const other = field === 'ask_rating' ? 'ask_issues' : 'ask_rating'
-    if (!on && !value[other]) return setBlocked(true)
+    const other = { ask_rating: 'ask_issues', ask_issues: 'ask_rating' }[field]
+    if (!on && other && !value[other]) return setBlocked(true)
     set({ [field]: on })
   }
 
@@ -81,7 +82,7 @@ export default function PlacardOptions({ id, value, onChange }) {
           ))}
         </div>
         <p role="status" className={`mt-1.5 text-xs ${blocked ? 'text-amber-800 font-medium' : 'text-stone-500'}`}>
-          {blocked ? 'One has to stay on. Turn the other on first.' : 'At least one stays on.'}
+          {blocked ? 'The rating or the issues has to stay on. Turn the other on first.' : 'The rating or the issues always stays on.'}
         </p>
       </div>
     </div>

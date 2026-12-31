@@ -2,7 +2,7 @@
 
 // Survey: the Restroom Check customers see. A simplified editor — the rating
 // question, the issues step (which issues, which ones alert), when a low rating
-// alerts, and optional comments. No blank builder. Which steps show is set on each
+// alerts, and the comments prompt. No blank builder. Which steps show is set on each
 // placard (Restrooms), so there's no show/hide here.
 
 import { useEffect, useMemo, useState } from 'react'
@@ -11,7 +11,6 @@ import Link from 'next/link'
 import { Star } from 'lucide-react'
 import { useApi } from '@platform/shared/hooks/useApi'
 import IssueOptionsEditor from '@platform/shared/survey/IssueOptionsEditor'
-import Toggle from '@platform/shared/ui/Toggle'
 import Card, { inputClass } from './Card'
 import SaveBar from './SaveBar'
 
@@ -24,9 +23,8 @@ const SCALES = [
 // API survey → editable form state (options get stable keys for the editor).
 function toForm(survey) {
   return {
-    alert_threshold:  survey.alert_threshold,
-    comments_enabled: survey.comments_enabled,
-    comments_prompt:  survey.comments_prompt,
+    alert_threshold: survey.alert_threshold,
+    comments_prompt: survey.comments_prompt,
     questions: [...survey.questions]
       .sort((a, b) => a.position - b.position)
       .map(q => ({
@@ -147,9 +145,8 @@ export default function SurveyPage() {
         await patch(`/dashboard/surveys/${selected.id}/questions/${q.id}/`, body)
       }
       const survey = await patch(`/dashboard/surveys/${selected.id}/`, {
-        alert_threshold:  form.alert_threshold,
-        comments_enabled: form.comments_enabled,
-        comments_prompt:  form.comments_prompt.trim() || 'Anything else?',
+        alert_threshold: form.alert_threshold,
+        comments_prompt: form.comments_prompt.trim() || 'Anything else?',
       })
       setSurveys(list => list.map(s => (s.id === survey.id ? survey : s)))
       select(survey)
@@ -211,7 +208,7 @@ export default function SurveyPage() {
       </div>
 
       <p className="text-sm text-stone-600">
-        Every placard shares this wording. Choose whether each one asks for the rating, the issues or both under{' '}
+        Every placard shares this wording. Choose which steps each one asks (rating, issues, comments) under{' '}
         <Link href="/dashboard/restrooms" className="text-brand-soft hover:text-brand-softer">Restrooms</Link>.
       </p>
 
@@ -230,19 +227,11 @@ export default function SurveyPage() {
 
       {issues.map(q => <IssuesCard key={q.id} q={q} onChange={f => updateQuestion(q.id, f)} />)}
 
-      <Card
-        title="Comments"
-        aside={<Toggle enabled={form.comments_enabled} onChange={v => update({ comments_enabled: v })} accent="brand" label="Ask for comments" />}
-      >
-        {form.comments_enabled ? (
-          <>
-            <label className="block text-sm text-stone-600 mb-1.5" htmlFor="comments-prompt">Prompt</label>
-            <input id="comments-prompt" value={form.comments_prompt} maxLength={255}
-              onChange={e => update({ comments_prompt: e.target.value })} className={inputClass} />
-          </>
-        ) : (
-          <p className="text-sm text-stone-500">Off — customers aren’t asked for a written note.</p>
-        )}
+      <Card title="Comments">
+        <label className="block text-sm text-stone-600 mb-1.5" htmlFor="comments-prompt">Prompt</label>
+        <input id="comments-prompt" value={form.comments_prompt} maxLength={255}
+          onChange={e => update({ comments_prompt: e.target.value })} className={inputClass} />
+        <p className="mt-1.5 text-xs text-stone-500">Off for each placard until you switch it on under Restrooms.</p>
       </Card>
 
       <SaveBar dirty={dirty} saving={saving} message={message} onSave={save} onDiscard={() => select(selected)} />
