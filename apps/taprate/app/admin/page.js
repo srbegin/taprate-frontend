@@ -161,22 +161,30 @@ async function downloadFile(path, filename) {
   URL.revokeObjectURL(url);
 }
 
-const PLACARD_STATUS = {
-  unpaired: { label: 'Unpaired', cls: 'bg-white/10 text-white/40' },
-  paired:   { label: 'Paired',   cls: 'bg-blue-500/20 text-blue-300' },
-  claimed:  { label: 'Claimed',  cls: 'bg-emerald-500/20 text-emerald-300' },
+// Independent filters: a placard at a business is still paired. Keys match the API's params.
+const PLACARD_FILTERS = [
+  { key: 'paired',  label: 'Tag',      options: [['', 'All'], ['yes', 'Paired'], ['no', 'Unpaired']] },
+  { key: 'tapped',  label: 'Last tap', options: [['', 'All'], ['yes', 'Tapped'], ['no', 'Not tapped yet']] },
+  { key: 'claimed', label: 'Where',    options: [['', 'All'], ['yes', 'At a business'], ['no', 'In stock']] },
+];
+
+const TAG_TYPES = {
+  seritag: { label: 'Seritag', cls: 'bg-blue-500/20 text-blue-300' },
+  inline:  { label: 'Inline',  cls: 'bg-violet-500/20 text-violet-300' },
 };
 
-function placardStatus(p) {
-  if (p.claimed) return 'claimed';
-  return p.nfc_tag_id ? 'paired' : 'unpaired';
+function fmtTime(dateStr) {
+  if (!dateStr) return '—';
+  return new Date(dateStr).toLocaleString('en-US', {
+    month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+  });
 }
 
 function PlacardsTab() {
   const [batches, setBatches]   = useState(null);
   const [placards, setPlacards] = useState(null);
   const [batchId, setBatchId]   = useState('');
-  const [filter, setFilter]     = useState('all');
+  const [filter, setFilter]     = useState({ paired: '', tapped: '', claimed: '' });
   const [quantity, setQuantity] = useState('');
   const [note, setNote]         = useState('');
   const [creating, setCreating] = useState(false);
@@ -190,12 +198,14 @@ function PlacardsTab() {
   const loadPlacards = useCallback(() => {
     const params = new URLSearchParams();
     if (batchId) params.set('batch', batchId);
-    if (filter !== 'all') params.set('status', filter);
-    api.get(`/admin/placards/?${params}`).then(r => setPlacards(r.data.items ?? []));
+    Object.entries(filter).forEach(([k, v]) => v && params.set(k, v));
+    let current = true;   // ignore a slow reply to an earlier filter
+    api.get(`/admin/placards/?${params}`).then(r => current && setPlacards(r.data.items ?? []));
+    return () => { current = false; };
   }, [batchId, filter]);
 
   useEffect(() => { loadBatches(); }, [loadBatches]);
-  useEffect(() => { loadPlacards(); }, [loadPlacards]);
+  useEffect(() => loadPlacards(), [loadPlacards]);
 
   const createBatch = async (e) => {
     e.preventDefault();
@@ -216,6 +226,9 @@ function PlacardsTab() {
 
   const act = async (placard, action) => {
     if (action === 'release' && !window.confirm(`Release ${placard.short_code} from ${placard.org_name}?`)) return;
+    if (action === 'unpair' && !window.confirm(
+      `Unpair the tag from ${placard.short_code}?${placard.claimed ? ` It is in use at ${placard.org_name}, and taps will stop working there.` : ''}`
+    )) return;
     setBusy(placard.id);
     try {
       const res = await api.post(`/admin/placards/${placard.id}/${action}/`);
@@ -231,7 +244,8 @@ function PlacardsTab() {
     { key: 'note',       label: 'Note', render: v => v || '—' },
     { key: 'quantity',   label: 'Qty' },
     { key: 'paired',     label: 'Paired',  render: (v, row) => `${v} / ${row.quantity}` },
-    { key: 'claimed',    label: 'Claimed', render: (v, row) => `${v} / ${row.quantity}` },
+    { key: 'tapped',     label: 'Tapped',  render: (v, row) => `${v} / ${row.quantity}` },
+    { key: 'claimed',    label: 'At a business', render: (v, row) => `${v} / ${row.quantity}` },
     {
       key: '_files',
       label: 'Files',
@@ -240,9 +254,11 @@ function PlacardsTab() {
         return (
           <span className="flex gap-3">
             <button onClick={e => { e.stopPropagation(); downloadFile(`/admin/placard-batches/${row.id}/export.csv`, `placards-${stamp}.csv`); }}
-              className="text-xs text-violet-400 hover:text-violet-300">CSV</button>
+              className="text-xs text-violet-400 hover:text-violet-300">Print CSV</button>
             <button onClick={e => { e.stopPropagation(); downloadFile(`/admin/placard-batches/${row.id}/qr.zip`, `placard-qr-${stamp}.zip`); }}
               className="text-xs text-violet-400 hover:text-violet-300">QR ZIP</button>
+            <button onClick={e => { e.stopPropagation(); downloadFile(`/admin/placard-batches/${row.id}/audit.csv`, `placard-audit-${stamp}.csv`); }}
+              className="text-xs text-violet-400 hover:text-violet-300">Audit CSV</button>
           </span>
         );
       },
@@ -252,14 +268,26 @@ function PlacardsTab() {
   const placardCols = [
     { key: 'short_code', label: 'Code', render: v => <span className="font-mono text-white">{v}</span> },
     {
-      key: '_status',
-      label: 'Status',
-      render: (_, row) => {
-        const s = PLACARD_STATUS[placardStatus(row)];
-        return <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${s.cls}`}>{s.label}</span>;
+      key: 'tag_type',
+      label: 'NFC tag',
+      render: (v, row) => {
+        const type = TAG_TYPES[v];
+        if (!type) return <span className="text-white/40">None</span>;
+        return (
+          <span className="flex items-center gap-2 whitespace-nowrap">
+            <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${type.cls}`}>{type.label}</span>
+            {row.nfc_tag_id && <span className="font-mono text-xs text-white/50">{row.nfc_tag_id.slice(0, 8)}…</span>}
+          </span>
+        );
       },
     },
-    { key: 'nfc_tag_id',    label: 'NFC tag', render: v => v ? <span className="font-mono text-xs text-white/50">{v.slice(0, 8)}…</span> : '—' },
+    {
+      key: 'last_nfc_at',
+      label: 'Last tap',
+      render: v => v
+        ? <span className="whitespace-nowrap">{fmtTime(v)}</span>
+        : <span className="text-white/40 whitespace-nowrap">Not yet</span>,
+    },
     { key: 'org_name',      label: 'Business' },
     { key: 'location_name', label: 'Location' },
     { key: 'claimed_at',    label: 'Claimed', render: fmt },
@@ -303,8 +331,8 @@ function PlacardsTab() {
         </button>
         {error && <p className="w-full text-xs text-red-400">{error}</p>}
         <p className="w-full text-xs text-white/30">
-          To pair: sign in at cleanpulse.app on your phone as staff, scan a placard’s QR code, then tap the NFC tag
-          on it (either order). Each page confirms when they’re paired.
+          To pair: sign in at cleanpulse.app on your phone as staff, tap the NFC tag, then scan the decal’s QR code or
+          type its code. Tap once more to check: the code on screen should match the decal, and Last tap fills in below.
         </p>
       </form>
 
@@ -318,18 +346,25 @@ function PlacardsTab() {
       <section className="space-y-4">
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="text-sm font-medium text-white/70 mr-2">Placards</h2>
-          {['all', 'unpaired', 'paired', 'claimed'].map(f => (
-            <button key={f} onClick={() => setFilter(f)}
-              className={`text-xs px-3 py-1.5 rounded-lg border transition-colors capitalize ${
-                filter === f ? 'bg-violet-600 border-violet-600 text-white' : 'border-white/10 text-white/50 hover:text-white'
-              }`}>{f}</button>
-          ))}
           {batchId && (
             <button onClick={() => setBatchId('')} className="text-xs text-white/40 hover:text-white/70 ml-2">
               Showing one batch · show all
             </button>
           )}
           {placards && <span className="ml-auto text-xs text-white/30">{placards.length} placards</span>}
+        </div>
+        <div className="flex flex-wrap gap-x-6 gap-y-3">
+          {PLACARD_FILTERS.map(({ key, label, options }) => (
+            <div key={key} role="group" aria-label={label} className="flex items-center gap-1.5">
+              <span className="text-xs text-white/40 mr-1">{label}</span>
+              {options.map(([value, text]) => (
+                <button key={value} onClick={() => setFilter(f => ({ ...f, [key]: value }))} aria-pressed={filter[key] === value}
+                  className={`text-xs px-3 py-1.5 rounded-lg border transition-colors ${
+                    filter[key] === value ? 'bg-violet-600 border-violet-600 text-white' : 'border-white/10 text-white/50 hover:text-white'
+                  }`}>{text}</button>
+              ))}
+            </div>
+          ))}
         </div>
         {!placards
           ? <p className="text-white/30 text-sm py-8 text-center">Loading…</p>

@@ -1,167 +1,236 @@
 'use client'
 
-// Staff-only: pair a placard's QR with the NFC tag stuck on it, from a phone.
-// Scan the QR (opens /p/<id>) and tap the tag (opens /t/<uid>), in either
-// order — each page registers its half with the API, which holds the first
-// half for 10 minutes. This page then polls until the pairing completes.
+// Staff-only: link a pre-encoded NFC tag to the decal it's stuck on, from a phone.
+// Always tag first: tap the tag (opens /t/<uid>, which holds it for 10 minutes),
+// then scan the decal's QR (opens /p/<id>) or type its short code here.
+//   tagId   → a tag that isn't paired yet
+//   placard → a scanned decal; pairs it with the held tag, if there is one
+//   placard + tapped → its own chip was tapped: just show which decal it opens
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useApi } from '@platform/shared/hooks/useApi'
 import Shell from '@/components/Shell'
 
 const POLL_MS = 2500
+const LINK = 'text-stone-500 hover:text-stone-800 transition-colors'
 
-export default function PairingPanel({ placard: initialPlacard, tagId }) {
+const shortTag = (id) => `${String(id).slice(0, 8)}…`
+
+export default function PairingPanel({ placard: initialPlacard, tagId, tapped = false }) {
   const { ready, get, post, delete: del } = useApi()
-  const [phase, setPhase]     = useState('loading')   // loading | waiting | paired | error
-  const [placard, setPlacard] = useState(initialPlacard || null)
-  const [pairedTag, setPairedTag] = useState(null)
-  const [waitingFor, setWaitingFor] = useState(null)
-  const [message, setMessage] = useState('')
+  // loading | waiting | paired | already | tapped | no_tag | conflict | error
+  const [phase, setPhase]       = useState('loading')
+  const [placard, setPlacard]   = useState(initialPlacard || null)
+  const [conflict, setConflict] = useState(null)      // { detail, can_repair, placard, tag_id }
+  const [message, setMessage]   = useState('')
+  const [code, setCode]         = useState('')
+  const [codeError, setCodeError] = useState('')
+  const [busy, setBusy]         = useState(false)
   const started = useRef(false)
 
-  // Register this page's half of the pairing; state is set in the promise callbacks.
-  const register = useCallback(() => {
-    const body = placard ? { placard_id: placard.id } : { tag_id: tagId }
-    return post('/admin/pairing/', body).then(
+  const placardId = initialPlacard?.id
+
+  // Returns the promise so callers can wait; state is set in the callbacks.
+  const send = useCallback((body) => (
+    post('/admin/pairing/', body).then(
       (res) => {
-        if (res.status === 'paired') {
-          setPlacard(res.placard)
-          setPairedTag(res.tag_id)
-          setPhase('paired')
-        } else {
-          setWaitingFor(res.waiting_for)
-          setPhase('waiting')
-        }
+        if (res.placard) setPlacard(res.placard)
+        setPhase({ waiting: 'waiting', paired: 'paired', already_paired: 'already', no_tag: 'no_tag' }[res.status])
       },
       (e) => {
         const data = e?.response?.data || {}
         if (e?.response?.status === 409 && data.placard) {
-          // This placard already has a tag — show it as paired
-          setPlacard(data.placard)
-          setPairedTag(data.placard.nfc_tag_id)
-          setPhase('paired')
+          setConflict(data)
+          setPhase('conflict')
+        } else if (body.code) {
+          setCodeError(data.detail || 'Something went wrong. Try again.')
         } else {
           setMessage(data.detail || 'Something went wrong.')
           setPhase('error')
         }
       },
     )
-  }, [placard, tagId, post])
+  ), [post])
+
+  const start = useCallback(() => {
+    if (!tapped) return send(placardId ? { placard_id: placardId } : { tag_id: tagId })
+    return get(`/admin/placards/${placardId}/`).then(
+      (res) => { setPlacard(res); setPhase('tapped') },
+      () => { setMessage('Could not load this decal.'); setPhase('error') },
+    )
+  }, [tapped, placardId, tagId, send, get])
 
   useEffect(() => {
     if (!ready || started.current) return
     started.current = true
-    register()
-  }, [ready, register])
+    start()
+  }, [ready, start])
 
   const retry = () => {
     setPhase('loading')
     setMessage('')
-    register()
+    setConflict(null)
+    start()
   }
 
-  // While waiting, poll: when the pending pairing clears, check whether it completed.
+  // Tag page: scanning the QR finishes the pairing in another tab, so watch for it.
   useEffect(() => {
     if (phase !== 'waiting') return
     const timer = setInterval(async () => {
       try {
         const { waiting } = await get('/admin/pairing/')
-        if (waiting) return
-        if (placard) {
-          const status = await get(`/placards/${placard.id}/`)
-          if (status.has_nfc) {
-            setPlacard(status)
-            setPhase('paired')
-            return
-          }
-        } else {
-          const status = await get(`/tags/${tagId}/`)
-          if (status.placard_id) {
-            setPairedTag(tagId)
-            setPhase('paired')
-            return
-          }
+        if (waiting?.tag_id === tagId) return
+        const tag = await get(`/tags/${tagId}/`)
+        if (tag.placard_id) {
+          setPlacard(await get(`/admin/placards/${tag.placard_id}/`))
+          setPhase('paired')
+          return
         }
-        setMessage('Pairing expired or was cancelled.')
+        setMessage(waiting ? 'You tapped another tag, so this one was put aside.' : 'This tag is no longer waiting to be paired.')
         setPhase('error')
       } catch {
         // keep polling
       }
     }, POLL_MS)
     return () => clearInterval(timer)
-  }, [phase, placard, tagId, get])
+  }, [phase, tagId, get])
 
-  const cancel = async () => {
+  const run = async (fn) => {
+    setBusy(true)
+    try { await fn() } finally { setBusy(false) }
+  }
+
+  const submitCode = (e) => {
+    e.preventDefault()
+    setCodeError('')
+    if (!code.trim()) return setCodeError('Type the code printed on the decal.')
+    run(() => send({ tag_id: tagId, code: code.trim() }))
+  }
+
+  const repair = () => run(() => send({ tag_id: conflict.tag_id, placard_id: conflict.placard.id, repair: true }))
+
+  const cancel = () => run(async () => {
     await del('/admin/pairing/').catch(() => {})
-    setMessage('Pairing cancelled.')
+    setMessage('Pairing cancelled. Nothing was changed.')
     setPhase('error')
+  })
+
+  const unpair = () => {
+    const where = placard.claimed ? ` It is in use at ${placard.org_name}, and taps will stop working there.` : ''
+    if (!window.confirm(`Unpair the tag from ${placard.short_code}?${where}`)) return
+    run(() => post(`/admin/placards/${placard.id}/unpair/`).then(
+      () => { setMessage(`Tag removed from ${placard.short_code}. Tap a tag to pair it again.`); setPhase('error') },
+      () => { setMessage('Could not unpair. Try again.'); setPhase('error') },
+    ))
   }
 
-  const unpair = async () => {
-    await post(`/admin/placards/${placard.id}/unpair/`).catch(() => {})
-    setPairedTag(null)
-    retry()
-  }
-
-  const code = placard?.short_code
+  const linked = ['paired', 'already', 'tapped'].includes(phase)
+  // On a tag's page the big code only appears once the pairing is real.
+  const title = placardId || linked ? placard?.short_code : 'NFC tag'
 
   return (
-    <Shell eyebrow="Staff · Placard pairing">
-      <p className="font-mono text-3xl font-semibold text-stone-900 tracking-wider">
-        {code || 'NFC tag'}
-      </p>
-      {!code && tagId && <p className="mt-1 font-mono text-xs text-stone-500 break-all">{tagId}</p>}
+    <Shell eyebrow="Staff · Decal pairing">
+      <p className="font-mono text-3xl font-semibold text-stone-900 tracking-wider">{title}</p>
+      {tagId && !linked && <p className="mt-1 font-mono text-xs text-stone-500 break-all">{tagId}</p>}
 
-      <div className="mt-5 text-sm leading-relaxed">
-        {phase === 'loading' && <p className="text-stone-500">Registering…</p>}
+      <div className="mt-5 text-sm leading-relaxed" aria-live="polite">
+        {phase === 'loading' && <p className="text-stone-500">Checking…</p>}
 
         {phase === 'waiting' && (
           <>
-            <p className="text-stone-900">
-              {waitingFor === 'tag'
-                ? 'Now tap the NFC tag on this sign with your phone.'
-                : 'Tag ready. Now scan the QR code on its sign.'}
-            </p>
-            <p className="mt-2 flex items-center gap-2 text-stone-500">
-              <span className="w-1.5 h-1.5 rounded-full bg-brand-soft animate-pulse" />
-              Waiting — this page updates when it’s done.
-            </p>
-            <button onClick={cancel} className="mt-5 text-xs text-stone-500 hover:text-stone-800 transition-colors">
-              Cancel
-            </button>
+            <p className="text-stone-900">Scan the QR code on this tag’s decal, or type its code.</p>
+            <form onSubmit={submitCode} className="mt-4">
+              <label htmlFor="code" className="block text-xs text-stone-500 mb-1.5">Decal code</label>
+              <div className="flex gap-2">
+                <input
+                  id="code"
+                  value={code}
+                  onChange={e => setCode(e.target.value)}
+                  placeholder="CP-7K3Q"
+                  maxLength={12}
+                  autoCapitalize="characters"
+                  autoCorrect="off"
+                  autoComplete="off"
+                  spellCheck={false}
+                  className="min-w-0 flex-1 rounded-lg bg-white border border-stone-300 px-3 py-2.5 font-mono text-base uppercase text-stone-900 placeholder-stone-400 outline-none focus:border-brand-ring focus:ring-1 focus:ring-brand-ring"
+                />
+                <button type="submit" disabled={busy}
+                  className="bg-brand hover:bg-brand-hover text-white rounded-lg px-5 text-sm font-medium transition-colors disabled:opacity-50">
+                  {busy ? 'Pairing…' : 'Pair'}
+                </button>
+              </div>
+              {codeError && <p className="mt-2 text-xs text-red-600">{codeError}</p>}
+            </form>
+            <button onClick={cancel} disabled={busy} className={`mt-5 text-xs ${LINK}`}>Cancel</button>
           </>
         )}
 
-        {phase === 'paired' && (
+        {phase === 'no_tag' && (
           <>
-            <p className="text-brand-soft font-medium">✓ Paired</p>
-            <p className="mt-1 text-stone-500">
-              {code ? `${code} ↔ ` : ''}{pairedTag ? `tag ${String(pairedTag).slice(0, 8)}…` : 'NFC tag'}
-              {placard?.claimed && ' · already claimed by a business'}
+            <p className="text-stone-900">No tag is paired with this decal yet.</p>
+            <p className="mt-1 text-stone-600">Tap its NFC tag first, then scan this code again.</p>
+          </>
+        )}
+
+        {phase === 'conflict' && (
+          <>
+            <p className="text-red-700 font-medium">Not paired</p>
+            <p className="mt-1 text-stone-700">{conflict.detail}</p>
+            <p className="mt-3 text-xs text-stone-500">
+              Tag you tapped: <span className="font-mono">{shortTag(conflict.tag_id)}</span>
+              {conflict.placard.nfc_tag_id && (
+                <><br />Tag on {conflict.placard.short_code}: <span className="font-mono">{shortTag(conflict.placard.nfc_tag_id)}</span></>
+              )}
+              {conflict.placard.claimed && (
+                <><br />{conflict.placard.short_code} is in use at {conflict.placard.org_name}.</>
+              )}
             </p>
-            <p className="mt-4 text-stone-600">Scan the next placard’s QR code to continue.</p>
-            {placard && (
-              <div className="mt-5 flex items-center gap-4 text-xs">
-                <button onClick={unpair} className="text-stone-500 hover:text-red-600 transition-colors">
-                  Unpair
-                </button>
-                {!placard.claimed && (
-                  <a href={`/p/${placard.id}?claim=1`} className="text-brand-soft hover:text-brand-softer transition-colors">
-                    Claim it for your own business →
-                  </a>
-                )}
-              </div>
+            {conflict.can_repair && (
+              <button onClick={repair} disabled={busy}
+                className="mt-5 w-full border border-red-300 text-red-700 hover:bg-red-50 rounded-lg py-2.5 text-sm font-medium transition-colors disabled:opacity-50">
+                {busy ? 'Re-pairing…' : `Re-pair ${conflict.placard.short_code} with the tag you tapped`}
+              </button>
             )}
+            <button onClick={cancel} disabled={busy} className={`mt-4 text-xs ${LINK}`}>Leave it as it is</button>
+          </>
+        )}
+
+        {linked && (
+          <>
+            <p className="text-brand-soft font-medium">
+              {{ paired: '✓ Paired', already: 'Already paired', tapped: '✓ Tap works' }[phase]}
+            </p>
+            {phase === 'paired' && (
+              <p className="mt-1 text-stone-700">Now tap the tag again and check that this code matches the decal.</p>
+            )}
+            {phase === 'tapped' && <p className="mt-1 text-stone-700">Check that this code matches the decal.</p>}
+            <p className="mt-3 text-xs text-stone-500">
+              {placard.nfc_tag_id
+                ? <>Tag <span className="font-mono">{shortTag(placard.nfc_tag_id)}</span></>
+                : 'Chip encoded with this decal’s own link'}
+              {placard.claimed && ` · in use at ${placard.org_name}`}
+            </p>
+            <div className="mt-5 flex flex-wrap items-center gap-4 text-xs">
+              {placard.nfc_tag_id && (
+                <button onClick={unpair} disabled={busy} className="text-stone-500 hover:text-red-600 transition-colors">Unpair</button>
+              )}
+              {!placard.claimed && (
+                <a href={`/p/${placard.id}?claim=1`} className="text-brand-soft hover:text-brand-softer transition-colors">
+                  Claim it for your own business →
+                </a>
+              )}
+            </div>
           </>
         )}
 
         {phase === 'error' && (
           <>
-            <p className="text-red-600">{message}</p>
-            <button onClick={retry} className="mt-4 text-xs text-brand-soft hover:text-brand-softer transition-colors">
-              Try again
-            </button>
+            <p className="text-stone-700">{message}</p>
+            {tagId && (
+              <button onClick={retry} className="mt-4 text-xs text-brand-soft hover:text-brand-softer transition-colors">
+                Pair this tag
+              </button>
+            )}
           </>
         )}
       </div>

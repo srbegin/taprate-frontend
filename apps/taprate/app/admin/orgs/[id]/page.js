@@ -79,7 +79,7 @@ function TagsSection({ orgId }) {
   }, [orgId]);
 
   const loadUnowned = useCallback(() => {
-    api.get('/admin/tags/?status=unclaimed').then(r => setUnowned(r.data.items ?? []));
+    api.get('/admin/tags/?status=assignable').then(r => setUnowned(r.data.items ?? []));
   }, []);
 
   const loadOrgLocations = useCallback(() => {
@@ -92,8 +92,9 @@ function TagsSection({ orgId }) {
     loadOrgLocations();
   }, [loadOrgTags, loadUnowned, loadOrgLocations]);
 
-  // Locations available for tag assignment (no tag yet)
-  const availableLocations = orgLocations?.filter(l => !l.has_tag) ?? [];
+  // Only TapRate locations take a tag directly; Cleanpulse restrooms get theirs through a placard.
+  const directLocations    = orgLocations?.filter(l => l.product === 'taprate') ?? [];
+  const availableLocations = directLocations.filter(l => !l.has_tag);
 
   // ── Assign tag → location ──────────────────────────────────────────────────
   const handleAssign = async (tagId) => {
@@ -170,13 +171,24 @@ function TagsSection({ orgId }) {
       );
     }
 
+    if (directLocations.length === 0) {
+      return (
+        <div className="flex flex-col items-center justify-center py-10 px-5 gap-2 text-center">
+          <p className="text-white/60 text-xs font-medium">No TapRate locations</p>
+          <p className="text-white/40 text-xs leading-snug">
+            Cleanpulse tags are paired with a placard, and the business picks the restroom by scanning it.
+          </p>
+        </div>
+      );
+    }
+
     if (availableLocations.length === 0) {
       return (
         <div className="flex flex-col items-center justify-center py-10 px-5 gap-2 text-center">
           <span className="text-emerald-400/40 text-2xl">✓</span>
           <p className="text-white/40 text-xs font-medium">All locations have tags</p>
           <p className="text-white/25 text-xs leading-snug">
-            Every location at this org already has an NFC tag assigned.
+            Every TapRate location at this org already has an NFC tag assigned.
           </p>
         </div>
       );
@@ -288,7 +300,10 @@ function TagsSection({ orgId }) {
             {orgTags.map(tag => (
               <div key={tag.id} className="px-5 py-3.5 flex items-center gap-3 group">
                 <div className="flex-1 min-w-0">
-                  <p className="font-mono text-xs text-white/50 truncate">{tag.id}</p>
+                  <p className="font-mono text-xs text-white/50 truncate">
+                    {tag.placard_code && <span className="text-white mr-2">{tag.placard_code}</span>}
+                    {tag.id}
+                  </p>
                   <p className="text-xs text-white/30 mt-0.5">
                     {tag.location_name
                       ? <span className="text-emerald-400/70">→ {tag.location_name}</span>
@@ -300,7 +315,7 @@ function TagsSection({ orgId }) {
                   {fmt(tag.claimed_at)}
                 </p>
 
-                {releasing.has(tag.id) ? (
+                {tag.placard_code ? null /* managed on the Placards tab */ : releasing.has(tag.id) ? (
                   <span className="text-xs text-white/25 w-24 text-right">Releasing…</span>
                 ) : confirming.has(tag.id) ? (
                   <span className="flex items-center gap-2">
@@ -334,7 +349,7 @@ function TagsSection({ orgId }) {
       {/* Right — assign panel */}
       <div className="bg-[#1a1a1f] border border-white/10 rounded-xl overflow-hidden flex flex-col">
         <div className="px-5 py-4 border-b border-white/10">
-          <p className="text-sm font-medium text-white">Assign a Tag</p>
+          <p className="text-sm font-medium text-white">Assign a TapRate Tag</p>
           <p className="text-xs text-white/40 mt-0.5">
             Pick a location then select an unowned tag
           </p>

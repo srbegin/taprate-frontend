@@ -22,7 +22,7 @@ async function request(path, { method = 'GET', clientIp, body } = {}) {
         ...(body && { body: JSON.stringify(body) }),
         cache: 'no-store',
       })
-      if (res.ok) return res.json()
+      if (res.ok) return res.status === 204 ? null : res.json()
       if (res.status < 500) return null
     } catch {
       // network error — retry if attempts remain
@@ -63,6 +63,11 @@ export function getPlacard(placardId) {
 /** Mint a survey session for a placard scan/tap → { token } or null. */
 export function mintPlacardSession(placardId, via, clientIp) {
   return request(`/placards/${placardId}/session/`, { method: 'POST', clientIp, body: { via } })
+}
+
+/** Note an NFC tap that starts no survey (placard not assigned yet, or a staff check). */
+export function recordPlacardTap(placardId) {
+  return request(`/placards/${placardId}/tap/`, { method: 'POST' })
 }
 
 /** Survey payload for a session token, or null if expired/invalid. */

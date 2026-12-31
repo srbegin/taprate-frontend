@@ -1,12 +1,13 @@
 // cleanpulse.app/p/<placard id> — what a placard's QR code (and future vendor NFC) opens.
 //   claimed  → customer survey session
 //   staff    → pairing panel (unclaimed placards, or any placard with ?admin=1;
+//              tapped rather than scanned → shows the code to check against the decal;
 //              ?claim=1 shows the claim screen instead, to set one up for your own business)
 //   business → claim screen (link this placard to a spot)
 import { redirect } from 'next/navigation'
 import { headers } from 'next/headers'
 import { auth } from '@/auth'
-import { clientIpFrom, getPlacard, mintPlacardSession } from '@platform/shared/api/server'
+import { clientIpFrom, getPlacard, mintPlacardSession, recordPlacardTap } from '@platform/shared/api/server'
 import PairingPanel from '@/components/placards/PairingPanel'
 import PlacardClaim from '@/components/placards/PlacardClaim'
 
@@ -14,7 +15,7 @@ export const metadata = { title: 'Cleanpulse' }
 
 export default async function PlacardPage({ params, searchParams }) {
   const { id } = await params
-  const { admin, claim, via } = await searchParams
+  const { admin, claim, via, tapped } = await searchParams
 
   const placard = await getPlacard(id)
   if (!placard || placard.product !== 'cleanpulse') redirect('/survey-unavailable')
@@ -27,5 +28,10 @@ export default async function PlacardPage({ params, searchParams }) {
     redirect(data?.token ? `/s/${data.token}` : '/survey-unavailable')
   }
 
-  return staffView ? <PairingPanel placard={placard} /> : <PlacardClaim placard={placard} />
+  // No survey session here, so note the tap ourselves (/t already did for its own)
+  if (via === 'nfc') await recordPlacardTap(id)
+
+  return staffView
+    ? <PairingPanel placard={placard} tapped={via === 'nfc' || tapped === '1'} />
+    : <PlacardClaim placard={placard} />
 }
