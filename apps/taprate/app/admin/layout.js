@@ -12,7 +12,7 @@ export default function AdminLayout({ children }) {
   useEffect(() => {
     if (status === 'loading') return;
     if (!session) {
-      router.replace(loginPath(window.location.pathname));
+      router.replace(loginPath(window.location.pathname + window.location.search));
     } else if (!session.user?.is_staff) {
       router.replace('/dashboard');
     }

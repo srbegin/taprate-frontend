@@ -1,8 +1,10 @@
 'use client';
 
-import { useEffect, useState, useCallback } from 'react';
-import { useRouter } from 'next/navigation';
+import { Suspense, useEffect, useState, useCallback } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import api from '@platform/shared/api/client';
+import PlacardList, { usePlacardAction } from '@/components/admin/PlacardList';
+import { Section, Table, fmt, useSection } from '@/components/admin/ui';
 
 const TABS = ['Overview', 'Organizations', 'Placards', 'Tags', 'Signups', 'Contacts'];
 
@@ -29,53 +31,6 @@ function Badge({ value }) {
       {value}
     </span>
   );
-}
-
-function Table({ cols, rows, empty = 'No data yet.', onRowClick }) {
-  if (!rows?.length) {
-    return <p className="text-white/30 text-sm py-8 text-center">{empty}</p>;
-  }
-  return (
-    <div className="overflow-x-auto">
-      <table className="w-full text-sm">
-        <thead>
-          <tr className="border-b border-white/10">
-            {cols.map(c => (
-              <th key={c.key} className="text-left text-xs text-white/40 uppercase tracking-wider pb-3 pr-6 font-medium">
-                {c.label}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row, i) => (
-            <tr
-              key={i}
-              onClick={() => onRowClick?.(row)}
-              className={`border-b border-white/5 transition-colors ${
-                onRowClick
-                  ? 'hover:bg-white/[0.04] cursor-pointer'
-                  : 'hover:bg-white/[0.02]'
-              }`}
-            >
-              {cols.map(c => (
-                <td key={c.key} className="py-3 pr-6 text-white/70 align-middle">
-                  {c.render ? c.render(row[c.key], row) : (row[c.key] ?? '—')}
-                </td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-function fmt(dateStr) {
-  if (!dateStr) return '—';
-  return new Date(dateStr).toLocaleDateString('en-US', {
-    month: 'short', day: 'numeric', year: 'numeric',
-  });
 }
 
 // ── Tab panels ───────────────────────────────────────────────────────────────
@@ -162,75 +117,41 @@ async function downloadFile(path, filename) {
   URL.revokeObjectURL(url);
 }
 
-// Independent filters: a placard at a business is still paired. Keys match the API's params.
-const PLACARD_FILTERS = [
-  { key: 'paired',  label: 'Tag',      options: [['', 'All'], ['yes', 'Paired'], ['no', 'Unpaired']] },
-  { key: 'tapped',  label: 'Last tap', options: [['', 'All'], ['yes', 'Tapped'], ['no', 'Not tapped yet']] },
-  { key: 'claimed', label: 'Where',    options: [['', 'All'], ['yes', 'At a business'], ['no', 'In stock']] },
-  { key: 'retired', label: 'Status',   options: [['', 'All'], ['no', 'In service'], ['yes', 'Retired']] },
-];
-
-// What each staff action asks before it runs. (p) => text, or null to skip.
-const CONFIRM = {
-  release: p => p.retired_at
-    ? `Take ${p.short_code} off ${p.org_name}? It stays retired, and any replacement request is dropped.`
-    : `Release ${p.short_code} from ${p.org_name}? It goes back to stock and anyone can claim it. If it's lost, retire it instead.`,
-  unpair:  p => `Unpair the tag from ${p.short_code}?${p.claimed ? ` It is in use at ${p.org_name}, and taps will stop working there.` : ''}`,
-  retire:  p => `Retire ${p.short_code}? Scans and taps will show "no longer in service".${p.claimed ? ` It is in use at ${p.org_name}.` : ''}`,
-  restore: p => p.replaced_by
-    ? `Put ${p.short_code} back in service at ${p.org_name}? ${p.replaced_by} replaced it, and both will work.`
-    : null,
-  sent:    p => `Mark the replacement for ${p.short_code} as sent? ${p.org_name} will see that it's on its way.`,
-};
-
-const TAG_TYPES = {
-  seritag: { label: 'Seritag', cls: 'bg-blue-500/20 text-blue-300' },
-  inline:  { label: 'Inline',  cls: 'bg-violet-500/20 text-violet-300' },
-};
-
-function fmtTime(dateStr) {
-  if (!dateStr) return '—';
-  return new Date(dateStr).toLocaleString('en-US', {
-    month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
-  });
-}
-
-function PlacardStatus({ placard: p }) {
-  const text = p.replaced_by ? `Replaced by ${p.replaced_by}`
-    : p.problem ? `${p.problem === 'missing' ? 'Missing' : 'Damaged'}${p.replacement_sent_at ? ', new one sent' : ''}`
-    : p.retired_at ? 'Retired' : 'In service';
-  return <span className={`whitespace-nowrap ${p.problem && !p.replaced_by ? 'text-amber-300' : p.retired_at ? 'text-white/40' : ''}`}>{text}</span>;
-}
-
 function PlacardsTab() {
   const [batches, setBatches]   = useState(null);
-  const [placards, setPlacards] = useState(null);
+  const [orgs, setOrgs]         = useState([]);
   const [batchId, setBatchId]   = useState('');
-  const [filter, setFilter]     = useState({ paired: '', tapped: '', claimed: '', retired: '' });
+  const [orgId, setOrgId]       = useState('');
+  const [version, setVersion]   = useState(0);      // bump to reload the placard list
   const [queue, setQueue]       = useState([]);     // placards waiting for a replacement to be sent
   const [quantity, setQuantity] = useState('');
   const [note, setNote]         = useState('');
   const [creating, setCreating] = useState(false);
   const [error, setError]       = useState('');
-  const [busy, setBusy]         = useState(null);   // placard id with an action in flight
-  const [actionError, setActionError] = useState('');
+  const batchSection   = useSection('batches');
+  const placardSection = useSection('placards');
 
   const loadBatches = useCallback(() => {
     api.get('/admin/placard-batches/').then(r => setBatches(r.data.items ?? []));
     api.get('/admin/placards/?replacement=needed').then(r => setQueue(r.data.items ?? []));
   }, []);
 
-  const loadPlacards = useCallback(() => {
-    const params = new URLSearchParams();
-    if (batchId) params.set('batch', batchId);
-    Object.entries(filter).forEach(([k, v]) => v && params.set(k, v));
-    let current = true;   // ignore a slow reply to an earlier filter
-    api.get(`/admin/placards/?${params}`).then(r => current && setPlacards(r.data.items ?? []));
-    return () => { current = false; };
-  }, [batchId, filter]);
-
   useEffect(() => { loadBatches(); }, [loadBatches]);
-  useEffect(() => loadPlacards(), [loadPlacards]);
+  useEffect(() => {
+    api.get('/admin/organizations/').then(r => setOrgs(
+      (r.data.items ?? []).sort((a, b) => a.name.localeCompare(b.name))
+    ));
+  }, []);
+
+  const { act, busy, error: actionError } = usePlacardAction(() => {
+    loadBatches();
+    setVersion(v => v + 1);
+  });
+
+  const showBatch = (id) => {
+    setBatchId(id);
+    placardSection.setOpen(true);
+  };
 
   const createBatch = async (e) => {
     e.preventDefault();
@@ -241,27 +162,11 @@ function PlacardsTab() {
       setQuantity('');
       setNote('');
       loadBatches();
-      setBatchId(res.data.id);
+      showBatch(res.data.id);
     } catch (err) {
       setError(err?.response?.data?.detail || 'Could not create batch.');
     } finally {
       setCreating(false);
-    }
-  };
-
-  const act = async (placard, action) => {
-    const question = CONFIRM[action](placard);
-    if (question && !window.confirm(question)) return;
-    setActionError('');
-    setBusy(placard.id);
-    try {
-      const res = await api.post(`/admin/placards/${placard.id}/${action}/`);
-      setPlacards(prev => prev.map(p => (p.id === placard.id ? res.data : p)));
-      loadBatches();
-    } catch (err) {
-      setActionError(`${placard.short_code}: ${err?.response?.data?.detail || 'That didn’t go through. Try again.'}`);
-    } finally {
-      setBusy(null);
     }
   };
 
@@ -292,56 +197,6 @@ function PlacardsTab() {
     },
   ];
 
-  const placardCols = [
-    { key: 'short_code', label: 'Code', render: v => <span className="font-mono whitespace-nowrap text-white">{v}</span> },
-    {
-      key: 'tag_type',
-      label: 'NFC tag',
-      render: (v, row) => {
-        const type = TAG_TYPES[v];
-        if (!type) return <span className="text-white/40">None</span>;
-        return (
-          <span className="flex items-center gap-2 whitespace-nowrap">
-            <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${type.cls}`}>{type.label}</span>
-            {row.nfc_tag_id && <span className="font-mono text-xs text-white/50">{row.nfc_tag_id.slice(0, 8)}…</span>}
-          </span>
-        );
-      },
-    },
-    {
-      key: 'last_nfc_at',
-      label: 'Last tap',
-      render: v => v
-        ? <span className="whitespace-nowrap">{fmtTime(v)}</span>
-        : <span className="text-white/40 whitespace-nowrap">Not yet</span>,
-    },
-    { key: 'org_name',      label: 'Business' },
-    { key: 'location_name', label: 'Location', render: (v, row) => [v, row.position].filter(Boolean).join(' · ') || '—' },
-    { key: 'claimed_at',    label: 'Claimed', render: fmt },
-    { key: '_status',       label: 'Status', render: (_, row) => <PlacardStatus placard={row} /> },
-    {
-      key: '_action',
-      label: '',
-      render: (_, row) => {
-        if (busy === row.id) return <span className="text-xs text-white/30">Working…</span>;
-        return (
-          <span className="flex gap-3">
-            {row.nfc_tag_id && (
-              <button onClick={e => { e.stopPropagation(); act(row, 'unpair'); }}
-                className="text-xs text-white/30 hover:text-white/70">Unpair</button>
-            )}
-            {row.claimed && (
-              <button onClick={e => { e.stopPropagation(); act(row, 'release'); }}
-                className="text-xs text-white/30 hover:text-red-400">{row.retired_at ? 'Remove' : 'Release'}</button>
-            )}
-            <button onClick={e => { e.stopPropagation(); act(row, row.retired_at ? 'restore' : 'retire'); }}
-              className="text-xs text-white/30 hover:text-white/70">{row.retired_at ? 'Restore' : 'Retire'}</button>
-          </span>
-        );
-      },
-    },
-  ];
-
   const queueCols = [
     { key: 'org_name',    label: 'Business', render: v => <span className="text-white">{v}</span> },
     { key: 'owner_email', label: 'Owner', render: v => v ? <a href={`mailto:${v}`} className="text-violet-400 hover:text-violet-300">{v}</a> : '—' },
@@ -359,7 +214,7 @@ function PlacardsTab() {
   ];
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       {queue.length > 0 && (
         <section className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-5">
           <h2 className="text-sm font-medium text-amber-200">Replacements to send ({queue.length})</h2>
@@ -367,67 +222,57 @@ function PlacardsTab() {
             Ask the owner where to post it, and send any decal from stock. When they scan it, setup offers to replace this one.
           </p>
           <Table cols={queueCols} rows={queue} />
-          {actionError && <p className="mt-3 text-sm text-red-400">{actionError}</p>}
+          {actionError && <p role="alert" className="mt-3 text-sm text-red-400">{actionError}</p>}
         </section>
       )}
 
-      <form onSubmit={createBatch} className="bg-[#1a1a1f] border border-white/10 rounded-xl p-5 flex flex-wrap items-end gap-3">
-        <div>
-          <label className="block text-xs text-white/40 mb-1">New batch — quantity</label>
-          <input type="number" min="1" max="500" required value={quantity} onChange={e => setQuantity(e.target.value)}
-            className="w-28 rounded-lg bg-white/5 border border-white/10 px-3 py-2 text-sm text-white outline-none focus:border-violet-500" />
-        </div>
-        <div className="flex-1 min-w-48">
-          <label className="block text-xs text-white/40 mb-1">Note (optional)</label>
-          <input type="text" maxLength={200} value={note} onChange={e => setNote(e.target.value)} placeholder="e.g. Vinyl test run"
-            className="w-full rounded-lg bg-white/5 border border-white/10 px-3 py-2 text-sm text-white placeholder-white/20 outline-none focus:border-violet-500" />
-        </div>
-        <button type="submit" disabled={creating}
-          className="bg-violet-600 hover:bg-violet-500 text-white rounded-lg px-4 py-2 text-sm font-medium disabled:opacity-50">
-          {creating ? 'Creating…' : 'Create Cleanpulse placards'}
-        </button>
-        {error && <p className="w-full text-xs text-red-400">{error}</p>}
-        <p className="w-full text-xs text-white/30">
-          To pair: sign in at cleanpulse.app on your phone as staff, tap the NFC tag, then scan the decal’s QR code or
-          type its code. Tap once more to check: the code on screen should match the decal, and Last tap fills in below.
-        </p>
-      </form>
-
-      <section>
-        <h2 className="text-sm font-medium text-white/70 mb-3">Batches</h2>
+      <Section section={batchSection} title="Batches" count={batches?.length}>
+        <form onSubmit={createBatch} className="bg-[#1a1a1f] rounded-xl p-5 flex flex-wrap items-end gap-3">
+          <div>
+            <label className="block text-xs text-white/40 mb-1">New batch — quantity</label>
+            <input type="number" min="1" max="500" required value={quantity} onChange={e => setQuantity(e.target.value)}
+              className="w-28 rounded-lg bg-white/5 border border-white/10 px-3 py-2 text-sm text-white outline-none focus:border-violet-500" />
+          </div>
+          <div className="flex-1 min-w-48">
+            <label className="block text-xs text-white/40 mb-1">Note (optional)</label>
+            <input type="text" maxLength={200} value={note} onChange={e => setNote(e.target.value)} placeholder="e.g. Vinyl test run"
+              className="w-full rounded-lg bg-white/5 border border-white/10 px-3 py-2 text-sm text-white placeholder-white/20 outline-none focus:border-violet-500" />
+          </div>
+          <button type="submit" disabled={creating}
+            className="bg-violet-600 hover:bg-violet-500 text-white rounded-lg px-4 py-2 text-sm font-medium disabled:opacity-50">
+            {creating ? 'Creating…' : 'Create Cleanpulse placards'}
+          </button>
+          {error && <p className="w-full text-xs text-red-400">{error}</p>}
+          <p className="w-full text-xs text-white/30">
+            To pair: sign in at cleanpulse.app on your phone as staff, tap the NFC tag, then scan the decal’s QR code or
+            type its code. Tap once more to check: the code on screen should match the decal, and Last tap fills in below.
+          </p>
+        </form>
         {!batches
           ? <p className="text-white/30 text-sm py-8 text-center">Loading…</p>
-          : <Table cols={batchCols} rows={batches} empty="No placard batches yet." onRowClick={row => setBatchId(row.id)} />}
-      </section>
+          : <Table cols={batchCols} rows={batches} empty="No placard batches yet." onRowClick={row => showBatch(row.id)} />}
+      </Section>
 
-      <section className="space-y-4">
-        <div className="flex flex-wrap items-center gap-2">
-          <h2 className="text-sm font-medium text-white/70 mr-2">Placards</h2>
-          {batchId && (
-            <button onClick={() => setBatchId('')} className="text-xs text-white/40 hover:text-white/70 ml-2">
-              Showing one batch · show all
-            </button>
-          )}
-          {placards && <span className="ml-auto text-xs text-white/30">{placards.length} placards</span>}
-        </div>
-        <div className="flex flex-wrap gap-x-6 gap-y-3">
-          {PLACARD_FILTERS.map(({ key, label, options }) => (
-            <div key={key} role="group" aria-label={label} className="flex items-center gap-1.5">
-              <span className="text-xs text-white/40 mr-1">{label}</span>
-              {options.map(([value, text]) => (
-                <button key={value} onClick={() => setFilter(f => ({ ...f, [key]: value }))} aria-pressed={filter[key] === value}
-                  className={`text-xs px-3 py-1.5 rounded-lg border transition-colors ${
-                    filter[key] === value ? 'bg-violet-600 border-violet-600 text-white' : 'border-white/10 text-white/50 hover:text-white'
-                  }`}>{text}</button>
-              ))}
-            </div>
-          ))}
-        </div>
-        {actionError && <p role="alert" className="text-sm text-red-400">{actionError}</p>}
-        {!placards
-          ? <p className="text-white/30 text-sm py-8 text-center">Loading…</p>
-          : <Table cols={placardCols} rows={placards} empty="No placards match." />}
-      </section>
+      <Section section={placardSection} title="Placards">
+        <PlacardList
+          filterOrgId={orgId} batchId={batchId} version={version} onChanged={loadBatches}
+          narrow={<>
+            <label className="flex items-center gap-2 text-xs text-white/40">
+              Organization
+              <select value={orgId} onChange={e => setOrgId(e.target.value)}
+                className="max-w-56 rounded-lg border border-white/10 bg-[#1a1a1f] px-3 py-1.5 text-xs text-white outline-none focus:border-violet-500">
+                <option value="">All</option>
+                {orgs.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}
+              </select>
+            </label>
+            {batchId && (
+              <button onClick={() => setBatchId('')} className="text-xs text-white/50 underline underline-offset-2 hover:text-white">
+                Showing one batch · show all
+              </button>
+            )}
+          </>}
+        />
+      </Section>
     </div>
   );
 }
@@ -829,7 +674,19 @@ function ContactsTab() {
 // ── Page ─────────────────────────────────────────────────────────────────────
 
 export default function AdminPage() {
-  const [activeTab, setActiveTab] = useState('Overview');
+  return (
+    <Suspense>
+      <AdminTabs />
+    </Suspense>
+  );
+}
+
+// The open tab lives in the URL (?tab=organizations), so links and Back can return to it.
+function AdminTabs() {
+  const param     = useSearchParams().get('tab');
+  const activeTab = TABS.find(t => t.toLowerCase() === param) ?? TABS[0];
+  const setActiveTab = tab =>
+    window.history.replaceState(null, '', tab === TABS[0] ? '/admin' : `/admin?tab=${tab.toLowerCase()}`);
 
   return (
     <div className="min-h-screen bg-[#0e0e11] text-white">
