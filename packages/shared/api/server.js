@@ -70,6 +70,11 @@ export function recordPlacardTap(placardId, via = 'nfc') {
   return request(`/placards/${placardId}/tap/`, { method: 'POST', body: { via } })
 }
 
+/** What an "is it still up?" email link asks about, or null if it's expired/invalid. */
+export function getPlacardCheck(token) {
+  return request(`/placards/check/?token=${encodeURIComponent(token)}`)
+}
+
 /** Survey payload for a session token, or null if expired/invalid. */
 export function getSurveyData(token) {
   return request(`/survey/${token}/`)
