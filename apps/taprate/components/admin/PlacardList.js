@@ -6,7 +6,7 @@ import { Table, fmt } from './ui';
 
 // Independent filters: a placard at a business is still paired. Keys match the API's params.
 const PLACARD_FILTERS = [
-  { key: 'paired',  label: 'Tag',      options: [['', 'All'], ['yes', 'Paired'], ['no', 'Unpaired']] },
+  { key: 'paired',  label: 'NFC record', options: [['', 'All'], ['yes', 'Yes'], ['no', 'None']] },
   { key: 'tapped',  label: 'Last tap', options: [['', 'All'], ['yes', 'Tapped'], ['no', 'Not tapped yet']] },
   { key: 'claimed', label: 'Where',    options: [['', 'All'], ['yes', 'At a business'], ['no', 'In stock']] },
   { key: 'retired', label: 'Status',   options: [['', 'All'], ['no', 'In service'], ['yes', 'Retired']] },
@@ -115,6 +115,7 @@ export default function PlacardList({ orgId, filterOrgId = '', batchId = '', nar
           <span className="flex items-center gap-2 whitespace-nowrap">
             <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${type.cls}`}>{type.label}</span>
             {row.nfc_tag_id && <span className="font-mono text-xs text-white/50">{row.nfc_tag_id.slice(0, 8)}…</span>}
+            {row.chip_uid && <span className="font-mono text-xs text-white/50">{row.chip_uid}</span>}
           </span>
         );
       },

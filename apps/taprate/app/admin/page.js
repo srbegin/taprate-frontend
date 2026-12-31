@@ -3,6 +3,7 @@
 import { Suspense, useEffect, useState, useCallback } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import api from '@platform/shared/api/client';
+import ChipImport from '@/components/admin/ChipImport';
 import PlacardList, { usePlacardAction } from '@/components/admin/PlacardList';
 import { Section, Table, fmt, useSection } from '@/components/admin/ui';
 
@@ -59,7 +60,7 @@ function OverviewTab() {
       <StatCard
         label="Placards"
         value={data?.placards_total}
-        sub={`${data?.placards_paired ?? '…'} paired · ${data?.placards_claimed ?? '…'} claimed${
+        sub={`${data?.placards_paired ?? '…'} with an NFC record · ${data?.placards_claimed ?? '…'} claimed${
           data?.replacements_needed ? ` · ${data.replacements_needed} to replace` : ''}`}
       />
     </div>
@@ -117,6 +118,9 @@ async function downloadFile(path, filename) {
   URL.revokeObjectURL(url);
 }
 
+// Same values as PlacardBatch.FORM_FACTORS in the API
+const FORM_FACTORS = [['decal', 'Decal'], ['placard', 'Placard']];
+
 function PlacardsTab() {
   const [batches, setBatches]   = useState(null);
   const [orgs, setOrgs]         = useState([]);
@@ -126,6 +130,8 @@ function PlacardsTab() {
   const [queue, setQueue]       = useState([]);     // placards waiting for a replacement to be sent
   const [quantity, setQuantity] = useState('');
   const [note, setNote]         = useState('');
+  const [formFactor, setFormFactor] = useState('decal');
+  const [importing, setImporting]   = useState(null);   // batch whose chip UIDs are being imported
   const [creating, setCreating] = useState(false);
   const [error, setError]       = useState('');
   const batchSection   = useSection('batches');
@@ -158,7 +164,7 @@ function PlacardsTab() {
     setError('');
     setCreating(true);
     try {
-      const res = await api.post('/admin/placard-batches/', { quantity: Number(quantity), note });
+      const res = await api.post('/admin/placard-batches/', { quantity: Number(quantity), note, form_factor: formFactor });
       setQuantity('');
       setNote('');
       loadBatches();
@@ -170,11 +176,36 @@ function PlacardsTab() {
     }
   };
 
+  const changeFormFactor = async (id, value) => {
+    const show = v => setBatches(prev => prev.map(b => (b.id === id ? { ...b, form_factor: v } : b)));
+    const before = batches.find(b => b.id === id).form_factor;
+    setError('');
+    show(value);
+    try {
+      await api.patch(`/admin/placard-batches/${id}/`, { form_factor: value });
+    } catch (err) {
+      show(before);
+      setError(err?.response?.data?.detail || 'Could not change the form factor.');
+    }
+  };
+
   const batchCols = [
-    { key: 'created_at', label: 'Created', render: fmt },
+    { key: 'created_at', label: 'Created', render: v => <span className="whitespace-nowrap">{fmt(v)}</span> },
+    {
+      key: 'form_factor',
+      label: 'Form factor',
+      render: (v, row) => (
+        <select value={v || ''} aria-label={`Form factor of the ${fmt(row.created_at)} batch`}
+          onClick={e => e.stopPropagation()} onChange={e => changeFormFactor(row.id, e.target.value)}
+          className="rounded-lg border border-white/10 bg-[#1a1a1f] px-2 py-1 text-xs text-white outline-none focus:border-violet-500">
+          <option value="">Not set</option>
+          {FORM_FACTORS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
+      ),
+    },
     { key: 'note',       label: 'Note', render: v => v || '—' },
     { key: 'quantity',   label: 'Qty' },
-    { key: 'paired',     label: 'Paired',  render: (v, row) => `${v} / ${row.quantity}` },
+    { key: 'paired',     label: 'NFC record', render: (v, row) => `${v} / ${row.quantity}` },
     { key: 'tapped',     label: 'Tapped',  render: (v, row) => `${v} / ${row.quantity}` },
     { key: 'claimed',    label: 'At a business', render: (v, row) => `${v} / ${row.quantity}` },
     { key: 'retired',    label: 'Retired', render: v => v || '—' },
@@ -191,6 +222,8 @@ function PlacardsTab() {
               className="text-xs text-violet-400 hover:text-violet-300">QR ZIP</button>
             <button onClick={e => { e.stopPropagation(); downloadFile(`/admin/placard-batches/${row.id}/audit.csv`, `placard-audit-${stamp}.csv`); }}
               className="text-xs text-violet-400 hover:text-violet-300">Audit CSV</button>
+            <button onClick={e => { e.stopPropagation(); setImporting(row); }}
+              className="text-xs whitespace-nowrap text-violet-400 hover:text-violet-300">Import UIDs</button>
           </span>
         );
       },
@@ -233,6 +266,13 @@ function PlacardsTab() {
             <input type="number" min="1" max="500" required value={quantity} onChange={e => setQuantity(e.target.value)}
               className="w-28 rounded-lg bg-white/5 border border-white/10 px-3 py-2 text-sm text-white outline-none focus:border-violet-500" />
           </div>
+          <div>
+            <label htmlFor="form-factor" className="block text-xs text-white/40 mb-1">Form factor</label>
+            <select id="form-factor" value={formFactor} onChange={e => setFormFactor(e.target.value)}
+              className="rounded-lg bg-[#1a1a1f] border border-white/10 px-3 py-2 text-sm text-white outline-none focus:border-violet-500">
+              {FORM_FACTORS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+          </div>
           <div className="flex-1 min-w-48">
             <label className="block text-xs text-white/40 mb-1">Note (optional)</label>
             <input type="text" maxLength={200} value={note} onChange={e => setNote(e.target.value)} placeholder="e.g. Vinyl test run"
@@ -244,14 +284,23 @@ function PlacardsTab() {
           </button>
           {error && <p className="w-full text-xs text-red-400">{error}</p>}
           <p className="w-full text-xs text-white/30">
-            To pair: sign in at cleanpulse.app on your phone as staff, tap the NFC tag, then scan the decal’s QR code or
-            type its code. Tap once more to check: the code on screen should match the decal, and Last tap fills in below.
+            Chips we encode with a decal’s own link (nfc_url in the Print CSV) need no pairing. Keep a list of each chip’s UID
+            as you encode, then use Import UIDs. Tap each one once to check: the code on screen should match the decal.
+          </p>
+          <p className="w-full text-xs text-white/30">
+            To pair a Seritag tag: sign in at cleanpulse.app on your phone as staff, tap the tag, then scan the decal’s QR
+            code or type its code. Tap once more to check, and Last tap fills in below.
           </p>
         </form>
         {!batches
           ? <p className="text-white/30 text-sm py-8 text-center">Loading…</p>
           : <Table cols={batchCols} rows={batches} empty="No placard batches yet." onRowClick={row => showBatch(row.id)} />}
       </Section>
+
+      {importing && (
+        <ChipImport batch={importing} onClose={() => setImporting(null)}
+          onSaved={() => { loadBatches(); setVersion(v => v + 1); }} />
+      )}
 
       <Section section={placardSection} title="Placards">
         <PlacardList
