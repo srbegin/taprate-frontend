@@ -13,9 +13,10 @@ export default async function SurveyPage({ params }) {
 export async function generateMetadata({ params }) {
   const { uuid } = await params
   const data = await getSurveyData(uuid)
+  const asksRating = data?.survey?.questions?.some(q => q.question_type !== 'issues')
   return {
     title: data?.location_name
-      ? `${data.location_name} — Rate Your Experience`
+      ? `${data.location_name} — ${asksRating ? 'Rate Your Experience' : 'Report a Problem'}`
       : 'Survey',
     description: data?.survey?.questions?.[0]?.question || 'Share your feedback',
   }

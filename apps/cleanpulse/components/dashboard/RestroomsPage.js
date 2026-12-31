@@ -65,9 +65,12 @@ function RestroomCard({ location, placards, locations, actions, onRename, onTest
             className="shrink-0 p-1 rounded text-stone-400 hover:text-stone-800">
             <Pencil className="w-3.5 h-3.5" />
           </button>
-          <button onClick={() => onTest(location)} disabled={testing} className={`ml-auto shrink-0 ${quietButton}`}>
-            {testing ? 'Opening…' : 'Test'}
-          </button>
+          {/* Placards have their own Test: each may ask something different */}
+          {!placards.length && (
+            <button onClick={() => onTest(location)} disabled={testing} className={`ml-auto shrink-0 ${quietButton}`}>
+              {testing ? 'Opening…' : 'Test'}
+            </button>
+          )}
         </div>
       )}
 
@@ -117,10 +120,16 @@ export default function RestroomsPage() {
     await load()
   }
 
+  const preview = async (location, placardId) => {
+    const res = await post(`/dashboard/locations/${location.id}/preview/`, placardId ? { placard_id: placardId } : {})
+    router.push(`/s/${res.token}`)
+  }
+
   // Each row shows its own errors, so these just throw
   const actions = {
     onMove:     (p, locationId) => post(`/placards/${p.id}/claim/`, { location_id: locationId }).then(load),
-    onPosition: (p, position)   => patch(`/dashboard/placards/${p.id}/`, { position }).then(load),
+    onEdit:     (p, fields)     => patch(`/dashboard/placards/${p.id}/`, fields).then(load),
+    onTest:     (p)             => preview(p.location, p.id),
     onReport:   (p, problem)    => post(`/dashboard/placards/${p.id}/report/`, { problem }).then(load),
     onRestore:  (p)             => post(`/dashboard/placards/${p.id}/restore/`).then(load),
   }
@@ -128,8 +137,7 @@ export default function RestroomsPage() {
   const test = async (location) => {
     setTesting(location.id)
     try {
-      const res = await post(`/dashboard/locations/${location.id}/preview/`)
-      router.push(`/s/${res.token}`)
+      await preview(location)
     } catch {
       setTesting(null)
       setError('Couldn’t open a test survey.')

@@ -224,8 +224,10 @@ export default function SurveyClient({ sessionToken, data }) {
 // ── Survey flow (inner component — hooks always run) ──────────────────────────
 
 function SurveyFlow({ sessionToken, data }) {
-  const { location_id, location_name, survey } = data
-  const cooldown = isRateLimited(location_id)
+  const { location_name, position, survey } = data
+  // One go per display: reporting in a stall mustn't block the one by the door
+  const cooldownKey = data.placard_id || data.location_id
+  const cooldown = isRateLimited(cooldownKey)
   const {
     questions, comments_enabled, comments_prompt,
     brand_color, logo_url, org_name,
@@ -279,6 +281,8 @@ function SurveyFlow({ sessionToken, data }) {
     : -1
 
   const currentQuestion = questions[step]
+  // Only Cleanpulse placards can be issues-only; TapRate's screens stay as they were
+  const asksRating      = brand.product !== 'cleanpulse' || questions.some(q => q.question_type !== 'issues')
   const isCommentsStep  = step === commentsStepIndex
   const isRecoveryStep  = step === recoveryStepIndex
   const isIncentiveStep = step === incentiveStepIndex
@@ -342,7 +346,7 @@ function SurveyFlow({ sessionToken, data }) {
       )
 
       const result = await res.json()
-      recordSession(location_id)
+      recordSession(cooldownKey)
 
       if (result.incentive_won) {
         setWinCode(result.win_code || null)
@@ -352,7 +356,7 @@ function SurveyFlow({ sessionToken, data }) {
         setPage('thanks')
       }
     } catch {
-      recordSession(location_id)
+      recordSession(cooldownKey)
       setPage('thanks')
     } finally {
       setSubmitting(false)
@@ -360,7 +364,7 @@ function SurveyFlow({ sessionToken, data }) {
   }, [
     submitting, questions, ratings, issues, comment, email,
     marketingOptIn, recoveryComment, recoveryEmail,
-    sessionToken, location_id,
+    sessionToken, cooldownKey,
   ])
 
   // ── Render ────────────────────────────────────────────────────────────────
@@ -386,7 +390,7 @@ function SurveyFlow({ sessionToken, data }) {
           </div>
           <h1 className={`${T.display} text-3xl ${T.heading} text-center leading-snug mb-1`}>{org_name}</h1>
           {location_name && (
-            <p className={`text-xs ${T.meta} tracking-wide mb-6`}>{location_name}</p>
+            <p className={`text-xs ${T.meta} tracking-wide mb-6`}>{[location_name, position].filter(Boolean).join(' · ')}</p>
           )}
 
           <StepDots total={totalSteps} current={step} accentColor={accentColor} />
@@ -625,11 +629,11 @@ function SurveyFlow({ sessionToken, data }) {
         <div className="flex flex-col items-center w-full animate-in fade-in slide-in-from-bottom-4 duration-500">
           <div className="w-16 h-16 rounded-2xl flex items-center justify-center text-3xl mb-6"
             style={{ background: `${accentColor}20`, border: `1px solid ${accentColor}33` }}>
-            {EMOJIS[Math.max(...Object.values(ratings), 1) - 1] || '✓'}
+            {asksRating ? EMOJIS[Math.max(...Object.values(ratings), 1) - 1] || '✓' : '✓'}
           </div>
           <h2 className={`${T.display} text-2xl ${T.heading} text-center mb-3`}>Thank you!</h2>
 
-          <div className="flex gap-1.5 mb-5">
+          {asksRating && <div className="flex gap-1.5 mb-5">
             {questions.map((q) => {
               const r = ratings[q.id]
               return (
@@ -637,7 +641,7 @@ function SurveyFlow({ sessionToken, data }) {
                   style={{ background: r ? accentColor : T.dotIdle }} />
               )
             })}
-          </div>
+          </div>}
 
           <p className={`text-sm ${T.soft} text-center leading-relaxed mb-6`}>
             Your feedback helps us improve.
@@ -656,7 +660,7 @@ function SurveyFlow({ sessionToken, data }) {
           <p className={`text-sm ${T.text} text-center leading-relaxed`}>
             Come back in{' '}
             <span style={{ color: accentColor }}>{cooldown} minute{cooldown !== 1 ? 's' : ''}</span>
-            {' '}to rate again.
+            {' '}to {asksRating ? 'rate' : 'report'} again.
           </p>
         </div>
       )}

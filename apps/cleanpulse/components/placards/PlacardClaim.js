@@ -2,8 +2,8 @@
 
 // A business scanned/tapped one of its new placards: link it to a spot
 // (an existing location, or a new one — which gets the default Restroom Check
-// survey) and say where in it, or let it take over from a missing or damaged
-// placard. Then offer a test run.
+// survey) and say whether it covers the whole room or a stall and what it asks,
+// or let it take over from a missing or damaged placard. Then offer a test run.
 
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
@@ -11,8 +11,8 @@ import { useRouter } from 'next/navigation'
 import { signIn, useSession } from 'next-auth/react'
 import { useApi } from '@platform/shared/hooks/useApi'
 import Shell from '@/components/Shell'
-import PositionInput from './PositionInput'
-import { placardLabel, samePosition } from './position'
+import PlacardOptions from './PlacardOptions'
+import { fromOptions, optionsError, placardLabel, samePosition, toOptions } from './position'
 
 const SUGGESTIONS = ['Men’s Room', 'Women’s Room', 'Family Restroom', 'All-Gender Restroom', 'Staff Restroom']
 
@@ -24,8 +24,8 @@ export default function PlacardClaim({ placard }) {
   const [locations, setLocations] = useState(null)
   const [placards, setPlacards]   = useState([])        // the business's others
   const [choice, setChoice]       = useState('new')     // 'new' | location id | 'replace:<placard id>'
-  const [position, setPosition]   = useState('')
-  const [swap, setSwap]           = useState(false)     // replaces the one already at this position
+  const [options, setOptions]     = useState(() => toOptions())   // whole room or stall, and what it asks
+  const [swap, setSwap]           = useState(false)     // replaces the one already in this stall
   const [name, setName]           = useState('')
   const [saving, setSaving]       = useState(false)
   const [error, setError]         = useState('')
@@ -54,17 +54,18 @@ export default function PlacardClaim({ placard }) {
   }, [ready, attempt]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const broken   = placards.filter(p => p.problem)
-  const occupant = placards.find(p => !p.retired_at && p.location.id === choice && samePosition(p.position, position))
+  const occupant = placards.find(p => !p.retired_at && p.location.id === choice && samePosition(p.position, fromOptions(options).position))
   const replaces = choice.startsWith('replace:') ? choice.slice(8) : (swap && occupant?.id)
 
   const claim = async (e) => {
     e.preventDefault()
     setError('')
     if (choice === 'new' && !name.trim()) return setError('Give this spot a name.')
+    if (!replaces && optionsError(options)) return setError(optionsError(options))
     setSaving(true)
     try {
       const body = replaces ? { replaces }
-        : { position, ...(choice === 'new' ? { location_name: name.trim() } : { location_id: choice }) }
+        : { ...fromOptions(options), ...(choice === 'new' ? { location_name: name.trim() } : { location_id: choice }) }
       const res = await post(`/placards/${placard.id}/claim/`, body)
       setDone(res)
     } catch (err) {
@@ -77,7 +78,7 @@ export default function PlacardClaim({ placard }) {
   const tryIt = async () => {
     setTesting(true)
     try {
-      const res = await post(`/dashboard/locations/${done.location.id}/preview/`)
+      const res = await post(`/dashboard/locations/${done.location.id}/preview/`, { placard_id: placard.id })
       router.push(`/s/${res.token}`)
     } catch {
       setTesting(false)
@@ -211,10 +212,7 @@ export default function PlacardClaim({ placard }) {
 
           {!choice.startsWith('replace:') && (
             <div className="pt-2">
-              <label htmlFor="position" className="block text-sm text-stone-900 mb-1.5">
-                Where in the restroom? <span className="text-stone-500">(optional)</span>
-              </label>
-              <PositionInput id="position" value={position} onChange={v => { setPosition(v); setSwap(false) }} />
+              <PlacardOptions id="new" value={options} onChange={v => { setOptions(v); setSwap(false) }} />
               {occupant && (
                 <label className="mt-3 flex items-start gap-2.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-950 cursor-pointer">
                   <input type="checkbox" checked={swap} onChange={e => setSwap(e.target.checked)} className="mt-0.5 accent-teal-700" />

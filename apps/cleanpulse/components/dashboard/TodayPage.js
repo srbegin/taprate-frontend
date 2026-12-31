@@ -58,6 +58,15 @@ function AttentionCard({ location, onDone, busy }) {
             </li>
           ))}
         </ul>
+        {location.comments?.length > 0 && (
+          <ul className="mt-2.5 space-y-1">
+            {location.comments.map((c, i) => (
+              <li key={i} className="text-sm text-amber-950 break-words">
+                “{c.comment}”{c.position && <span className="text-xs text-amber-800"> · {c.position}</span>}
+              </li>
+            ))}
+          </ul>
+        )}
         {when && <p className="mt-2 text-xs text-amber-800">Last reported {when}</p>}
       </div>
       <button

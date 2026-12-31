@@ -1,8 +1,9 @@
 'use client'
 
 // Survey: the Restroom Check customers see. A simplified editor — the rating
-// question, the issues step (shown/hidden, which issues, which ones alert),
-// when a low rating alerts, and optional comments. No blank builder.
+// question, the issues step (which issues, which ones alert), when a low rating
+// alerts, and optional comments. No blank builder. Which steps show is set on each
+// placard (Restrooms), so there's no show/hide here.
 
 import { useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
@@ -75,28 +76,12 @@ function RatingCard({ q, onChange, threshold, onThreshold }) {
 
 function IssuesCard({ q, onChange }) {
   return (
-    <Card
-      title="Issues"
-      aside={
-        <span className="flex items-center gap-2 text-sm text-stone-600">
-          {q.active ? 'Shown' : 'Hidden'}
-          <Toggle enabled={q.active} onChange={v => onChange({ active: v })} accent="brand" label="Show the issues step" />
-        </span>
-      }
-    >
-      {q.active ? (
-        <>
-          <label className="block text-sm text-stone-600 mb-1.5" htmlFor={`q-${q.id}`}>Question</label>
-          <input id={`q-${q.id}`} value={q.question} maxLength={255} onChange={e => onChange({ question: e.target.value })}
-            className={`${inputClass} mb-4`} />
-          <p className="text-sm text-stone-600 mb-2">Customers can report</p>
-          <IssueOptionsEditor options={q.options} onChange={options => onChange({ options })} />
-        </>
-      ) : (
-        <p className="text-sm text-stone-500">
-          Customers only rate — they aren’t asked what needs attention. Your issue list is kept for when you turn it back on.
-        </p>
-      )}
+    <Card title="Issues">
+      <label className="block text-sm text-stone-600 mb-1.5" htmlFor={`q-${q.id}`}>Question</label>
+      <input id={`q-${q.id}`} value={q.question} maxLength={255} onChange={e => onChange({ question: e.target.value })}
+        className={`${inputClass} mb-4`} />
+      <p className="text-sm text-stone-600 mb-2">Customers can report</p>
+      <IssueOptionsEditor options={q.options} onChange={options => onChange({ options })} />
     </Card>
   )
 }
@@ -224,6 +209,11 @@ export default function SurveyPage() {
           {previewing ? 'Opening…' : 'Preview'}
         </button>
       </div>
+
+      <p className="text-sm text-stone-600">
+        Every placard shares this wording. Choose whether each one asks for the rating, the issues or both under{' '}
+        <Link href="/dashboard/restrooms" className="text-brand-soft hover:text-brand-softer">Restrooms</Link>.
+      </p>
 
       {surveys.length > 1 && (
         <select value={selected.id} onChange={e => select(surveys.find(s => s.id === e.target.value))}

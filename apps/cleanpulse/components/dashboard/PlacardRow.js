@@ -1,11 +1,12 @@
 'use client'
 
-// One placard on the Restrooms page: where it is, whether it's being used, and
-// what to do when it goes missing or gets damaged.
+// One placard on the Restrooms page: whole room or a stall, what it asks, whether
+// it's being used, a test run, and what to do when it goes missing or gets damaged.
 
 import { useState } from 'react'
 import { Nfc, Pencil, QrCode } from 'lucide-react'
-import PositionInput from '@/components/placards/PositionInput'
+import PlacardOptions from '@/components/placards/PlacardOptions'
+import { fromOptions, optionsError, stepsLabel, toOptions } from '@/components/placards/position'
 import { timeAgo } from './format'
 
 const LINK  = 'text-xs text-stone-600 underline underline-offset-2 decoration-stone-300 hover:text-stone-900 hover:decoration-stone-500 transition-colors disabled:opacity-50'
@@ -24,9 +25,9 @@ function problemText(p) {
   return 'Taken out of service by Cleanpulse.'
 }
 
-export default function PlacardRow({ placard, locations, onMove, onPosition, onReport, onRestore }) {
-  const [open, setOpen]         = useState(null)          // null | 'position' | 'problem'
-  const [position, setPosition] = useState(placard.position)
+export default function PlacardRow({ placard, locations, onMove, onEdit, onTest, onReport, onRestore }) {
+  const [open, setOpen]         = useState(null)          // null | 'edit' | 'problem'
+  const [options, setOptions]   = useState(() => toOptions(placard))
   const [busy, setBusy]         = useState(false)
   const [error, setError]       = useState('')
 
@@ -48,17 +49,26 @@ export default function PlacardRow({ placard, locations, onMove, onPosition, onR
     }
   }
 
+  const save = (e) => {
+    e.preventDefault()
+    if (optionsError(options)) return setError(optionsError(options))
+    run(() => onEdit(placard, fromOptions(options)))
+  }
+
   return (
     <li className="py-3 text-sm">
       <div className="flex items-center gap-2">
         <Icon className="w-4 h-4 text-stone-400 shrink-0" aria-hidden />
-        {placard.position && <span className="min-w-0 truncate font-medium text-stone-900">{placard.position}</span>}
-        <span className={`shrink-0 font-mono tracking-wide ${placard.position ? 'text-xs text-stone-500' : 'text-stone-800'}`}>
-          {placard.short_code}
-        </span>
+        {placard.location && (
+          <span className="min-w-0 truncate font-medium text-stone-900">{placard.position || 'Whole room'}</span>
+        )}
+        {/* In service with a restroom, the code sits on the line below: no room for both on a phone */}
+        {(!placard.location || retired || placard.problem) && (
+          <span className="shrink-0 font-mono tracking-wide text-xs text-stone-500">{placard.short_code}</span>
+        )}
         {!retired && (
-          <button onClick={() => { setPosition(placard.position); setOpen(open === 'position' ? null : 'position') }}
-            aria-label={`Change where ${placard.short_code} is`} aria-expanded={open === 'position'}
+          <button onClick={() => { setOptions(toOptions(placard)); setError(''); setOpen(open === 'edit' ? null : 'edit') }}
+            aria-label={`Change what ${placard.short_code} covers and asks`} aria-expanded={open === 'edit'}
             className="shrink-0 p-1 rounded text-stone-400 hover:text-stone-800">
             <Pencil className="w-3.5 h-3.5" />
           </button>
@@ -99,19 +109,24 @@ export default function PlacardRow({ placard, locations, onMove, onPosition, onR
       ) : (
         <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
           <span className="text-xs text-stone-500">
-            {placard.has_nfc ? 'QR + tap' : 'QR only'} · {used ? `last used ${used}` : 'not used yet'}
+            {placard.location && <><span className="font-mono tracking-wide">{placard.short_code}</span> · </>}
+            {stepsLabel(placard)} · {placard.has_nfc ? 'QR + tap' : 'QR only'} · {used ? `last used ${used}` : 'not used yet'}
           </span>
+          {placard.location && (
+            <button disabled={busy} onClick={() => run(() => onTest(placard))} aria-label={`Test ${placard.short_code}`} className={LINK}>
+              Test
+            </button>
+          )}
           <button onClick={() => setOpen(open === 'problem' ? null : 'problem')} aria-expanded={open === 'problem'} className={LINK}>
             Missing or damaged?
           </button>
         </div>
       )}
 
-      {open === 'position' && (
-        <form onSubmit={e => { e.preventDefault(); run(() => onPosition(placard, position)) }}
+      {open === 'edit' && (
+        <form onSubmit={save}
           className="mt-2 rounded-lg border border-stone-200 bg-stone-50 p-3">
-          <label htmlFor={`pos-${placard.id}`} className="block text-xs text-stone-600 mb-1.5">Where in the restroom is it?</label>
-          <PositionInput id={`pos-${placard.id}`} value={position} onChange={setPosition} autoFocus />
+          <PlacardOptions id={`edit-${placard.id}`} value={options} onChange={setOptions} />
           <div className="mt-3 flex gap-2">
             <button type="submit" disabled={busy}
               className="bg-brand hover:bg-brand-hover text-white rounded-lg px-3 py-1.5 text-sm font-medium transition-colors disabled:opacity-50">

@@ -13,18 +13,23 @@ export function timeAgo(iso) {
 }
 
 // Chips for a restroom's open alerts: issues first (most reported first),
-// then all low ratings folded into one — "Out of soap ×5", "2 low ratings · lowest 1★"
+// then all low ratings folded into one — "Out of soap ×5 · Stall 1, Stall 3",
+// "2 low ratings · lowest 1★"
+const from = (positions) => (positions?.length ? ` · ${positions.join(', ')}` : '')
+
 export function alertChips(alerts) {
   const issues = alerts
     .filter(a => a.kind === 'issue')
     .sort((a, b) => (b.report_count || 1) - (a.report_count || 1))
-    .map(a => ({ key: a.id, label: a.report_count > 1 ? `${a.issue_label} ×${a.report_count}` : a.issue_label }))
+    .map(a => ({ key: a.id, label: `${a.issue_label}${a.report_count > 1 ? ` ×${a.report_count}` : ''}${from(a.positions)}` }))
   const low = alerts.filter(a => a.kind !== 'issue')
   if (low.length) {
     const lowest = Math.min(...low.map(a => a.rating))
+    const count  = low.reduce((n, a) => n + (a.report_count || 1), 0)
+    const where  = from([...new Set(low.flatMap(a => a.positions ?? []))])
     issues.push({
       key: 'low',
-      label: low.length > 1 ? `${low.length} low ratings · lowest ${lowest}★` : `Low rating · ${lowest}★`,
+      label: (count > 1 ? `${count} low ratings · lowest ${lowest}★` : `Low rating · ${lowest}★`) + where,
     })
   }
   return issues
