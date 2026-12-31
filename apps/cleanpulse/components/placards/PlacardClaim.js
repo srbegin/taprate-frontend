@@ -25,6 +25,8 @@ export default function PlacardClaim({ placard }) {
   const [error, setError]         = useState('')
   const [done, setDone]           = useState(null)      // { location }
   const [testing, setTesting]     = useState(false)
+  const [loadError, setLoadError] = useState('')
+  const [attempt, setAttempt]     = useState(0)
 
   useEffect(() => {
     if (!ready) return
@@ -37,8 +39,9 @@ export default function PlacardClaim({ placard }) {
         setLocations(items)
         if (items.length) setChoice(items[0].id)
       })
-      .catch(() => setLocations([]))
-  }, [ready]) // eslint-disable-line react-hooks/exhaustive-deps
+      // Not an empty list: that would invite creating a restroom they already have
+      .catch((err) => setLoadError(err?.response?.data?.detail || 'Couldn’t load your spots.'))
+  }, [ready, attempt]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const claim = async (e) => {
     e.preventDefault()
@@ -123,7 +126,15 @@ export default function PlacardClaim({ placard }) {
       <h1 className="text-lg font-semibold text-stone-900">Where is this placard?</h1>
       <p className="mt-1 text-sm text-stone-500">Customers’ ratings and reports will go to this spot.</p>
 
-      {locations === null ? (
+      {loadError ? (
+        <div className="mt-6">
+          <p className="text-sm text-red-600">{loadError}</p>
+          <button onClick={() => { setLoadError(''); setAttempt(n => n + 1) }}
+            className="mt-3 text-sm text-brand-soft hover:text-brand-softer transition-colors">
+            Try again
+          </button>
+        </div>
+      ) : locations === null ? (
         <p className="mt-6 text-sm text-stone-500">Loading your spots…</p>
       ) : (
         <form onSubmit={claim} className="mt-5 space-y-2.5">

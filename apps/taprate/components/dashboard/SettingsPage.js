@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { useSession } from 'next-auth/react'
 import api from '@platform/shared/api/client'
+import { changePassword } from '@platform/shared/auth/changePassword'
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -356,10 +357,7 @@ export default function SettingsPage() {
     }
     setPwLoading(true)
     try {
-      await api.post('/auth/change-password/', {
-        current_password: pwForm.current,
-        new_password:     pwForm.next,
-      })
+      await changePassword(pwForm.current, pwForm.next)
       setPwForm({ current: '', next: '', confirm: '' })
       setPwSaved(true)
       setTimeout(() => setPwSaved(false), 3000)

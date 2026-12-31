@@ -26,6 +26,7 @@ export default function PairingPanel({ placard: initialPlacard, tagId, tapped = 
   const [code, setCode]         = useState('')
   const [codeError, setCodeError] = useState('')
   const [busy, setBusy]         = useState(false)
+  const [failed, setFailed]     = useState(false)     // the page's own first request failed
   const started = useRef(false)
 
   const placardId = initialPlacard?.id
@@ -46,6 +47,7 @@ export default function PairingPanel({ placard: initialPlacard, tagId, tapped = 
           setCodeError(data.detail || 'Something went wrong. Try again.')
         } else {
           setMessage(data.detail || 'Something went wrong.')
+          setFailed(true)
           setPhase('error')
         }
       },
@@ -56,7 +58,11 @@ export default function PairingPanel({ placard: initialPlacard, tagId, tapped = 
     if (!tapped) return send(placardId ? { placard_id: placardId } : { tag_id: tagId })
     return get(`/admin/placards/${placardId}/`).then(
       (res) => { setPlacard(res); setPhase('tapped') },
-      () => { setMessage('Could not load this decal.'); setPhase('error') },
+      (e) => {
+        setMessage(e?.response?.data?.detail || 'Could not load this decal.')
+        setFailed(true)
+        setPhase('error')
+      },
     )
   }, [tapped, placardId, tagId, send, get])
 
@@ -69,6 +75,7 @@ export default function PairingPanel({ placard: initialPlacard, tagId, tapped = 
   const retry = () => {
     setPhase('loading')
     setMessage('')
+    setFailed(false)
     setConflict(null)
     start()
   }
@@ -226,9 +233,9 @@ export default function PairingPanel({ placard: initialPlacard, tagId, tapped = 
         {phase === 'error' && (
           <>
             <p className="text-stone-700">{message}</p>
-            {tagId && (
+            {(tagId || failed) && (
               <button onClick={retry} className="mt-4 text-xs text-brand-soft hover:text-brand-softer transition-colors">
-                Pair this tag
+                {failed ? 'Try again' : 'Pair this tag'}
               </button>
             )}
           </>

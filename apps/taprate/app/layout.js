@@ -1,4 +1,4 @@
-import { SessionProvider } from 'next-auth/react'
+import AuthProvider from '@platform/shared/auth/AuthProvider'
 import { Plus_Jakarta_Sans } from 'next/font/google'
 import './globals.css'
 
@@ -17,9 +17,9 @@ export default function RootLayout({ children }) {
   return (
     <html lang="en" className={`${jakarta.variable} h-full antialiased`}>
       <body className="min-h-full flex flex-col font-[family-name:var(--font-jakarta)]">
-        <SessionProvider>
+        <AuthProvider>
           {children}
-        </SessionProvider>
+        </AuthProvider>
       </body>
     </html>
   )

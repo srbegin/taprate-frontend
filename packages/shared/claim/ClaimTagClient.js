@@ -26,7 +26,7 @@ export default function ClaimTagClient({ tagId }) {
         setLocations(res.items ?? [])
         setAtLimit(res.meta?.at_limit ?? false)
       })
-      .catch(() => setError('Failed to load locations.'))
+      .catch((e) => setError(e?.response?.data?.detail || 'Failed to load locations.'))
       .finally(() => setLoadingLocations(false))
   }, [ready]) // eslint-disable-line react-hooks/exhaustive-deps
 

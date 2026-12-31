@@ -3,6 +3,7 @@
 import { useSession } from 'next-auth/react';
 import { useRouter } from 'next/navigation';
 import { useEffect } from 'react';
+import { loginPath } from '@platform/shared/auth/returnPath';
 
 export default function AdminLayout({ children }) {
   const { data: session, status } = useSession();
@@ -10,7 +11,9 @@ export default function AdminLayout({ children }) {
 
   useEffect(() => {
     if (status === 'loading') return;
-    if (!session || !session.user?.is_staff) {
+    if (!session) {
+      router.replace(loginPath(window.location.pathname));
+    } else if (!session.user?.is_staff) {
       router.replace('/dashboard');
     }
   }, [session, status, router]);

@@ -131,6 +131,8 @@ export default function TodayPage() {
     try {
       await post(`/dashboard/locations/${location.id}/resolve-alerts/`)
       await load()
+    } catch (err) {
+      setError(err?.response?.data?.detail || 'Couldn’t mark that done. Try again.')
     } finally {
       setBusy(null)
     }

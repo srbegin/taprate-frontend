@@ -6,6 +6,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { useSession } from 'next-auth/react'
+import { changePassword } from '@platform/shared/auth/changePassword'
 import { ChevronRight } from 'lucide-react'
 import { useApi } from '@platform/shared/hooks/useApi'
 import Toggle from '@platform/shared/ui/Toggle'
@@ -26,7 +27,6 @@ function timeZones(current) {
 }
 
 function PasswordCard() {
-  const { post } = useApi()
   const [current, setCurrent] = useState('')
   const [next, setNext]       = useState('')
   const [saving, setSaving]   = useState(false)
@@ -37,10 +37,10 @@ function PasswordCard() {
     setSaving(true)
     setMessage(null)
     try {
-      await post('/auth/change-password/', { current_password: current, new_password: next })
+      await changePassword(current, next)
       setCurrent('')
       setNext('')
-      setMessage({ kind: 'ok', text: 'Password updated.' })
+      setMessage({ kind: 'ok', text: 'Password updated. Other devices will be signed out within the hour.' })
     } catch (err) {
       setMessage({ kind: 'error', text: err?.response?.data?.detail || 'Couldn’t update your password.' })
     } finally {

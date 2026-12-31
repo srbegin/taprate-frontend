@@ -1,32 +1,54 @@
 'use client'
-import { useState } from 'react'
-import { signIn } from 'next-auth/react'
+import { useEffect, useState } from 'react'
+import { getProviders, signIn } from 'next-auth/react'
 import Link from 'next/link'
 import brand from '../brand'
 import Wordmark from '../ui/Wordmark'
 import U from '../ui/theme'
+import { safeReturnUrl } from './returnPath'
+import { CONNECTION_MESSAGE } from './session'
+
+const ERRORS = {
+  throttled:   'Too many sign-in attempts. Wait a minute, then try again.',
+  unavailable: 'We couldn’t sign you in right now. Try again in a moment.',
+}
 
 export default function LoginPage() {
   const [form, setForm] = useState({ email: '', password: '' })
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
+  const [ended, setEnded] = useState(false)
+
+  useEffect(() => {
+    // Read after mount: the page is prerendered without a query string
+    queueMicrotask(() => setEnded(new URLSearchParams(window.location.search).has('ended')))
+  }, [])
 
   const handleSubmit = async (e) => {
     e.preventDefault()
     setError('')
     setLoading(true)
-    const result = await signIn('credentials', {
-      email: form.email,
-      password: form.password,
-      redirect: false,
-    })
-    setLoading(false)
-    if (result?.error) {
-      setError('Invalid email or password.')
-    } else {
-      const params = new URLSearchParams(window.location.search)
-      window.location.href = params.get('callbackUrl') || '/dashboard'
+    let problem = CONNECTION_MESSAGE
+    try {
+      // Offline, signIn() would navigate away to an error page; this check fails first
+      if (await getProviders()) {
+        const result = await signIn('credentials', {
+          email: form.email,
+          password: form.password,
+          redirect: false,
+        })
+        problem = result?.error ? ERRORS[result.code] || 'Invalid email or password.' : ''
+      }
+    } catch {
+      // network error — keep the connection message
     }
+    if (problem) {
+      setError(problem)
+      setLoading(false)
+      return
+    }
+    const params = new URLSearchParams(window.location.search)
+    window.location.href = safeReturnUrl(params.get('callbackUrl') || '/dashboard', window.location.origin)
   }
 
   return (
@@ -40,7 +62,9 @@ export default function LoginPage() {
 
         <div className={`${U.card} rounded-2xl p-8`}>
           <h1 className={`text-lg font-semibold ${U.title} mb-1`}>Welcome back</h1>
-          <p className={`text-sm ${U.sub} mb-6`}>Sign in to your account</p>
+          <p className={`text-sm ${U.sub} mb-6`}>
+            {ended ? 'Your session ended. Sign in to pick up where you left off.' : 'Sign in to your account'}
+          </p>
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>

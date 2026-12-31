@@ -1,19 +1,14 @@
-import { getSession, signOut } from 'next-auth/react'
+import { signOut } from 'next-auth/react'
+import { loadSession } from './session'
 
 /**
- * Logout utility — blacklists the refresh token server-side, then clears
- * the next-auth session client-side.
- *
- * Usage (replace any bare signOut() calls with this):
- *   import { logout } from '@/lib/logout'
- *   await logout()
- *
- * The backend blacklist call is best-effort — if it fails (e.g. network error
- * or token already expired) we still sign out locally so the user isn't stuck.
+ * Sign out on request: blacklist the refresh token on the server, then clear the
+ * session here. The blacklist call is best-effort. Clearing the session isn't:
+ * if that fails the person is still signed in, so say so.
  */
 export async function logout() {
   try {
-    const session = await getSession()
+    const session = await loadSession()
     if (session?.refresh) {
       await fetch(`${process.env.NEXT_PUBLIC_API_URL}/auth/logout/`, {
         method: 'POST',
@@ -28,5 +23,9 @@ export async function logout() {
     // Best-effort — always proceed to local sign-out
   }
 
-  await signOut({ callbackUrl: '/auth/login' })
+  try {
+    await signOut({ callbackUrl: '/auth/login' })
+  } catch {
+    window.alert('You’re still signed in: we couldn’t reach the server. Check your connection and sign out again.')
+  }
 }
