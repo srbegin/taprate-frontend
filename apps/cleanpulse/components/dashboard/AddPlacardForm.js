@@ -23,6 +23,8 @@ export default function AddPlacardForm({ compact = false }) {
       const placard = await get(`/placards/code/${encodeURIComponent(code.trim())}/`)
       if (placard.product !== 'cleanpulse') {
         setError('That code isn’t a Cleanpulse placard.')
+      } else if (placard.retired) {
+        setError(`${placard.short_code} is out of service. If it turned up, put it back under Restrooms.`)
       } else if (placard.claimed) {
         setError(`${placard.short_code} is already set up. To move it, use Restrooms.`)
       } else {

@@ -40,7 +40,7 @@ export function clientIpFrom(headersList) {
   )
 }
 
-/** { claimed, location_id, product, placard_id } for an NFC tag, or null. */
+/** { claimed, location_id, product, placard_id, retired } for an NFC tag, or null. */
 export function getTagStatus(tagId) {
   return request(`/tags/${tagId}/`)
 }
@@ -55,7 +55,7 @@ export function mintQrSession(locationId) {
   return request(`/survey/location/${locationId}/session/`, { method: 'POST' })
 }
 
-/** { id, short_code, product, claimed, has_nfc } for a placard, or null. */
+/** { id, short_code, product, claimed, has_nfc, retired } for a placard, or null. */
 export function getPlacard(placardId) {
   return request(`/placards/${placardId}/`)
 }
@@ -65,9 +65,9 @@ export function mintPlacardSession(placardId, via, clientIp) {
   return request(`/placards/${placardId}/session/`, { method: 'POST', clientIp, body: { via } })
 }
 
-/** Note an NFC tap that starts no survey (placard not assigned yet, or a staff check). */
-export function recordPlacardTap(placardId) {
-  return request(`/placards/${placardId}/tap/`, { method: 'POST' })
+/** Note a tap (or 'qr' scan) that starts no survey: not assigned yet, retired, or a staff check. */
+export function recordPlacardTap(placardId, via = 'nfc') {
+  return request(`/placards/${placardId}/tap/`, { method: 'POST', body: { via } })
 }
 
 /** Survey payload for a session token, or null if expired/invalid. */

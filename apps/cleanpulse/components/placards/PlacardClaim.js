@@ -2,7 +2,8 @@
 
 // A business scanned/tapped one of its new placards: link it to a spot
 // (an existing location, or a new one — which gets the default Restroom Check
-// survey), then offer a test run.
+// survey) and say where in it, or let it take over from a missing or damaged
+// placard. Then offer a test run.
 
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
@@ -10,6 +11,8 @@ import { useRouter } from 'next/navigation'
 import { signIn, useSession } from 'next-auth/react'
 import { useApi } from '@platform/shared/hooks/useApi'
 import Shell from '@/components/Shell'
+import PositionInput from './PositionInput'
+import { placardLabel, samePosition } from './position'
 
 const SUGGESTIONS = ['Men’s Room', 'Women’s Room', 'Family Restroom', 'All-Gender Restroom', 'Staff Restroom']
 
@@ -19,7 +22,10 @@ export default function PlacardClaim({ placard }) {
   const router = useRouter()
 
   const [locations, setLocations] = useState(null)
-  const [choice, setChoice]       = useState('new')     // 'new' | location id
+  const [placards, setPlacards]   = useState([])        // the business's others
+  const [choice, setChoice]       = useState('new')     // 'new' | location id | 'replace:<placard id>'
+  const [position, setPosition]   = useState('')
+  const [swap, setSwap]           = useState(false)     // replaces the one already at this position
   const [name, setName]           = useState('')
   const [saving, setSaving]       = useState(false)
   const [error, setError]         = useState('')
@@ -33,15 +39,23 @@ export default function PlacardClaim({ placard }) {
     // Make sure the business has Cleanpulse (starts a trial the first time; no-op after).
     post('/billing/trial/')
       .catch(() => {})
-      .then(() => get('/dashboard/locations/'))
-      .then(res => {
-        const items = res?.items ?? []
+      .then(() => Promise.all([get('/dashboard/locations/'), get('/dashboard/placards/')]))
+      .then(([locs, plcs]) => {
+        const items  = locs?.items ?? []
+        const others = (plcs?.items ?? []).filter(p => p.id !== placard.id && p.location)
+        const broken = others.filter(p => p.problem)
         setLocations(items)
-        if (items.length) setChoice(items[0].id)
+        setPlacards(others)
+        if (broken.length === 1) setChoice(`replace:${broken[0].id}`)
+        else if (items.length) setChoice(items[0].id)
       })
       // Not an empty list: that would invite creating a restroom they already have
       .catch((err) => setLoadError(err?.response?.data?.detail || 'Couldn’t load your spots.'))
   }, [ready, attempt]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const broken   = placards.filter(p => p.problem)
+  const occupant = placards.find(p => !p.retired_at && p.location.id === choice && samePosition(p.position, position))
+  const replaces = choice.startsWith('replace:') ? choice.slice(8) : (swap && occupant?.id)
 
   const claim = async (e) => {
     e.preventDefault()
@@ -49,7 +63,8 @@ export default function PlacardClaim({ placard }) {
     if (choice === 'new' && !name.trim()) return setError('Give this spot a name.')
     setSaving(true)
     try {
-      const body = choice === 'new' ? { location_name: name.trim() } : { location_id: choice }
+      const body = replaces ? { replaces }
+        : { position, ...(choice === 'new' ? { location_name: name.trim() } : { location_id: choice }) }
       const res = await post(`/placards/${placard.id}/claim/`, body)
       setDone(res)
     } catch (err) {
@@ -103,8 +118,10 @@ export default function PlacardClaim({ placard }) {
         <p className="text-2xl">✓</p>
         <h1 className="mt-2 text-lg font-semibold text-stone-900">You’re all set</h1>
         <p className="mt-1 text-sm text-stone-600 leading-relaxed">
-          This placard now reports to <span className="text-stone-900">{done.location.name}</span>.
+          This placard now reports to{' '}
+          <span className="text-stone-900">{[done.location.name, done.position].filter(Boolean).join(' · ')}</span>.
           Customers can tap or scan it right away.
+          {done.replaced && ` ${done.replaced}, the one it replaces, no longer works.`}
         </p>
         <button
           onClick={tryIt}
@@ -138,6 +155,21 @@ export default function PlacardClaim({ placard }) {
         <p className="mt-6 text-sm text-stone-500">Loading your spots…</p>
       ) : (
         <form onSubmit={claim} className="mt-5 space-y-2.5">
+          {broken.map(p => (
+            <label key={p.id} className={`flex items-start gap-3 rounded-lg border px-3 py-2.5 cursor-pointer transition-colors ${
+              choice === `replace:${p.id}` ? 'border-brand-ring bg-brand-ring/10' : 'border-stone-200 hover:border-stone-400'
+            }`}>
+              <input type="radio" name="spot" checked={choice === `replace:${p.id}`}
+                onChange={() => setChoice(`replace:${p.id}`)} className="mt-0.5 accent-teal-700" />
+              <span className="text-sm text-stone-900">
+                Replace the {p.problem} one in {p.location.name}
+                <span className="block text-xs text-stone-600">
+                  {placardLabel(p)}{p.retired_at ? '' : ' · it stops working when you do this'}
+                </span>
+              </span>
+            </label>
+          ))}
+
           {locations.map(loc => (
             <label key={loc.id} className={`flex items-center gap-3 rounded-lg border px-3 py-2.5 cursor-pointer transition-colors ${
               choice === loc.id ? 'border-brand-ring bg-brand-ring/10' : 'border-stone-200 hover:border-stone-400'
@@ -177,6 +209,24 @@ export default function PlacardClaim({ placard }) {
             )}
           </label>
 
+          {!choice.startsWith('replace:') && (
+            <div className="pt-2">
+              <label htmlFor="position" className="block text-sm text-stone-900 mb-1.5">
+                Where in the restroom? <span className="text-stone-500">(optional)</span>
+              </label>
+              <PositionInput id="position" value={position} onChange={v => { setPosition(v); setSwap(false) }} />
+              {occupant && (
+                <label className="mt-3 flex items-start gap-2.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-950 cursor-pointer">
+                  <input type="checkbox" checked={swap} onChange={e => setSwap(e.target.checked)} className="mt-0.5 accent-teal-700" />
+                  <span>
+                    {occupant.short_code} is already there. Tick this if the new one replaces it: {occupant.short_code} will
+                    stop working. Otherwise both stay in use.
+                  </span>
+                </label>
+              )}
+            </div>
+          )}
+
           {error && (
             <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{error}</p>
           )}
@@ -187,7 +237,7 @@ export default function PlacardClaim({ placard }) {
               disabled={saving}
               className="w-full bg-brand hover:bg-brand-hover text-white rounded-lg py-2.5 text-sm font-medium transition-colors disabled:opacity-50"
             >
-              {saving ? 'Saving…' : 'Link placard'}
+              {saving ? 'Saving…' : replaces ? 'Replace it' : 'Link placard'}
             </button>
           </div>
         </form>

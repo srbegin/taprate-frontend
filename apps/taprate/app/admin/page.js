@@ -104,7 +104,8 @@ function OverviewTab() {
       <StatCard
         label="Placards"
         value={data?.placards_total}
-        sub={`${data?.placards_paired ?? '…'} paired · ${data?.placards_claimed ?? '…'} claimed`}
+        sub={`${data?.placards_paired ?? '…'} paired · ${data?.placards_claimed ?? '…'} claimed${
+          data?.replacements_needed ? ` · ${data.replacements_needed} to replace` : ''}`}
       />
     </div>
   );
@@ -166,7 +167,21 @@ const PLACARD_FILTERS = [
   { key: 'paired',  label: 'Tag',      options: [['', 'All'], ['yes', 'Paired'], ['no', 'Unpaired']] },
   { key: 'tapped',  label: 'Last tap', options: [['', 'All'], ['yes', 'Tapped'], ['no', 'Not tapped yet']] },
   { key: 'claimed', label: 'Where',    options: [['', 'All'], ['yes', 'At a business'], ['no', 'In stock']] },
+  { key: 'retired', label: 'Status',   options: [['', 'All'], ['no', 'In service'], ['yes', 'Retired']] },
 ];
+
+// What each staff action asks before it runs. (p) => text, or null to skip.
+const CONFIRM = {
+  release: p => p.retired_at
+    ? `Take ${p.short_code} off ${p.org_name}? It stays retired, and any replacement request is dropped.`
+    : `Release ${p.short_code} from ${p.org_name}? It goes back to stock and anyone can claim it. If it's lost, retire it instead.`,
+  unpair:  p => `Unpair the tag from ${p.short_code}?${p.claimed ? ` It is in use at ${p.org_name}, and taps will stop working there.` : ''}`,
+  retire:  p => `Retire ${p.short_code}? Scans and taps will show "no longer in service".${p.claimed ? ` It is in use at ${p.org_name}.` : ''}`,
+  restore: p => p.replaced_by
+    ? `Put ${p.short_code} back in service at ${p.org_name}? ${p.replaced_by} replaced it, and both will work.`
+    : null,
+  sent:    p => `Mark the replacement for ${p.short_code} as sent? ${p.org_name} will see that it's on its way.`,
+};
 
 const TAG_TYPES = {
   seritag: { label: 'Seritag', cls: 'bg-blue-500/20 text-blue-300' },
@@ -180,19 +195,29 @@ function fmtTime(dateStr) {
   });
 }
 
+function PlacardStatus({ placard: p }) {
+  const text = p.replaced_by ? `Replaced by ${p.replaced_by}`
+    : p.problem ? `${p.problem === 'missing' ? 'Missing' : 'Damaged'}${p.replacement_sent_at ? ', new one sent' : ''}`
+    : p.retired_at ? 'Retired' : 'In service';
+  return <span className={`whitespace-nowrap ${p.problem && !p.replaced_by ? 'text-amber-300' : p.retired_at ? 'text-white/40' : ''}`}>{text}</span>;
+}
+
 function PlacardsTab() {
   const [batches, setBatches]   = useState(null);
   const [placards, setPlacards] = useState(null);
   const [batchId, setBatchId]   = useState('');
-  const [filter, setFilter]     = useState({ paired: '', tapped: '', claimed: '' });
+  const [filter, setFilter]     = useState({ paired: '', tapped: '', claimed: '', retired: '' });
+  const [queue, setQueue]       = useState([]);     // placards waiting for a replacement to be sent
   const [quantity, setQuantity] = useState('');
   const [note, setNote]         = useState('');
   const [creating, setCreating] = useState(false);
   const [error, setError]       = useState('');
   const [busy, setBusy]         = useState(null);   // placard id with an action in flight
+  const [actionError, setActionError] = useState('');
 
   const loadBatches = useCallback(() => {
     api.get('/admin/placard-batches/').then(r => setBatches(r.data.items ?? []));
+    api.get('/admin/placards/?replacement=needed').then(r => setQueue(r.data.items ?? []));
   }, []);
 
   const loadPlacards = useCallback(() => {
@@ -225,15 +250,16 @@ function PlacardsTab() {
   };
 
   const act = async (placard, action) => {
-    if (action === 'release' && !window.confirm(`Release ${placard.short_code} from ${placard.org_name}?`)) return;
-    if (action === 'unpair' && !window.confirm(
-      `Unpair the tag from ${placard.short_code}?${placard.claimed ? ` It is in use at ${placard.org_name}, and taps will stop working there.` : ''}`
-    )) return;
+    const question = CONFIRM[action](placard);
+    if (question && !window.confirm(question)) return;
+    setActionError('');
     setBusy(placard.id);
     try {
       const res = await api.post(`/admin/placards/${placard.id}/${action}/`);
       setPlacards(prev => prev.map(p => (p.id === placard.id ? res.data : p)));
       loadBatches();
+    } catch (err) {
+      setActionError(`${placard.short_code}: ${err?.response?.data?.detail || 'That didn’t go through. Try again.'}`);
     } finally {
       setBusy(null);
     }
@@ -246,6 +272,7 @@ function PlacardsTab() {
     { key: 'paired',     label: 'Paired',  render: (v, row) => `${v} / ${row.quantity}` },
     { key: 'tapped',     label: 'Tapped',  render: (v, row) => `${v} / ${row.quantity}` },
     { key: 'claimed',    label: 'At a business', render: (v, row) => `${v} / ${row.quantity}` },
+    { key: 'retired',    label: 'Retired', render: v => v || '—' },
     {
       key: '_files',
       label: 'Files',
@@ -266,7 +293,7 @@ function PlacardsTab() {
   ];
 
   const placardCols = [
-    { key: 'short_code', label: 'Code', render: v => <span className="font-mono text-white">{v}</span> },
+    { key: 'short_code', label: 'Code', render: v => <span className="font-mono whitespace-nowrap text-white">{v}</span> },
     {
       key: 'tag_type',
       label: 'NFC tag',
@@ -289,8 +316,9 @@ function PlacardsTab() {
         : <span className="text-white/40 whitespace-nowrap">Not yet</span>,
     },
     { key: 'org_name',      label: 'Business' },
-    { key: 'location_name', label: 'Location' },
+    { key: 'location_name', label: 'Location', render: (v, row) => [v, row.position].filter(Boolean).join(' · ') || '—' },
     { key: 'claimed_at',    label: 'Claimed', render: fmt },
+    { key: '_status',       label: 'Status', render: (_, row) => <PlacardStatus placard={row} /> },
     {
       key: '_action',
       label: '',
@@ -304,16 +332,45 @@ function PlacardsTab() {
             )}
             {row.claimed && (
               <button onClick={e => { e.stopPropagation(); act(row, 'release'); }}
-                className="text-xs text-white/30 hover:text-red-400">Release</button>
+                className="text-xs text-white/30 hover:text-red-400">{row.retired_at ? 'Remove' : 'Release'}</button>
             )}
+            <button onClick={e => { e.stopPropagation(); act(row, row.retired_at ? 'restore' : 'retire'); }}
+              className="text-xs text-white/30 hover:text-white/70">{row.retired_at ? 'Restore' : 'Retire'}</button>
           </span>
         );
       },
     },
   ];
 
+  const queueCols = [
+    { key: 'org_name',    label: 'Business', render: v => <span className="text-white">{v}</span> },
+    { key: 'owner_email', label: 'Owner', render: v => v ? <a href={`mailto:${v}`} className="text-violet-400 hover:text-violet-300">{v}</a> : '—' },
+    { key: 'short_code',  label: 'Replaces', render: v => <span className="font-mono text-white">{v}</span> },
+    { key: 'location_name', label: 'Where', render: (v, row) => [v, row.position].filter(Boolean).join(' · ') || '—' },
+    { key: 'problem',     label: 'Problem', render: (v, row) => `${v === 'missing' ? 'Missing' : 'Damaged'}, ${fmt(row.problem_at)}` },
+    {
+      key: '_sent',
+      label: '',
+      render: (_, row) => busy === row.id
+        ? <span className="text-xs text-white/30">Working…</span>
+        : <button onClick={() => act(row, 'sent')}
+            className="text-xs whitespace-nowrap rounded-lg border border-white/20 px-3 py-1.5 text-white/80 hover:text-white hover:border-white/40">Mark sent</button>,
+    },
+  ];
+
   return (
     <div className="space-y-8">
+      {queue.length > 0 && (
+        <section className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-5">
+          <h2 className="text-sm font-medium text-amber-200">Replacements to send ({queue.length})</h2>
+          <p className="mt-1 mb-4 text-xs text-white/50">
+            Ask the owner where to post it, and send any decal from stock. When they scan it, setup offers to replace this one.
+          </p>
+          <Table cols={queueCols} rows={queue} />
+          {actionError && <p className="mt-3 text-sm text-red-400">{actionError}</p>}
+        </section>
+      )}
+
       <form onSubmit={createBatch} className="bg-[#1a1a1f] border border-white/10 rounded-xl p-5 flex flex-wrap items-end gap-3">
         <div>
           <label className="block text-xs text-white/40 mb-1">New batch — quantity</label>
@@ -366,6 +423,7 @@ function PlacardsTab() {
             </div>
           ))}
         </div>
+        {actionError && <p role="alert" className="text-sm text-red-400">{actionError}</p>}
         {!placards
           ? <p className="text-white/30 text-sm py-8 text-center">Loading…</p>
           : <Table cols={placardCols} rows={placards} empty="No placards match." />}

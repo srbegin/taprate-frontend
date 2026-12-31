@@ -305,7 +305,9 @@ function TagsSection({ orgId }) {
                     {tag.id}
                   </p>
                   <p className="text-xs text-white/30 mt-0.5">
-                    {tag.location_name
+                    {tag.retired
+                      ? <span className="text-amber-300/80">Retired{tag.location_name && ` · was at ${tag.location_name}`}</span>
+                      : tag.location_name
                       ? <span className="text-emerald-400/70">→ {tag.location_name}</span>
                       : <span className="text-white/20">Not assigned to a location</span>
                     }

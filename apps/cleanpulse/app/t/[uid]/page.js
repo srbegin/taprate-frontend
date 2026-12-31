@@ -1,5 +1,6 @@
 // cleanpulse.app/t/<tag uid> — where Cleanpulse NFC tags land (Seritag stock is
 // forwarded here from taprate.app/claim/<uid>).
+//   on a retired placard → that placard's "no longer in service" page
 //   paired + claimed → customer survey session
 //   paired, unclaimed → the placard's page (claim, or a tap check for staff)
 //   unpaired → staff pairing panel; anyone else sees "not set up yet" + staff sign-in
@@ -23,6 +24,7 @@ export default async function TagPage({ params, searchParams }) {
   const isStaff = !!session?.user?.is_staff
 
   if (tag.placard_id) {
+    if (tag.retired) redirect(`/p/${tag.placard_id}?via=nfc`)
     if (tag.claimed && !(isStaff && admin === '1')) {
       const data = await mintTagSession(uid, clientIpFrom(await headers()))
       redirect(data?.token ? `/s/${data.token}` : '/survey-unavailable')

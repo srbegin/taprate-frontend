@@ -1,13 +1,15 @@
 'use client'
 
 // Restrooms: every spot the business has, the placards reporting to each,
-// rename / add / move, and a test run. No delete yet (soft-delete session).
+// rename / add / move, missing or damaged placards (PlacardRow), and a test run.
+// No delete yet (soft-delete session).
 
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { Pencil, Plus, Nfc, QrCode } from 'lucide-react'
+import { Pencil, Plus } from 'lucide-react'
 import { useApi } from '@platform/shared/hooks/useApi'
 import AddPlacardForm from './AddPlacardForm'
+import PlacardRow from './PlacardRow'
 
 const inputClass =
   'w-full min-w-0 rounded-lg bg-white border border-stone-300 px-3 py-2 text-sm text-stone-900 placeholder-stone-400 outline-none focus:border-brand-ring focus:ring-1 focus:ring-brand-ring'
@@ -47,36 +49,7 @@ function NameForm({ initial = '', submitLabel, onSubmit, onCancel }) {
   )
 }
 
-function PlacardRow({ placard, locations, onMove }) {
-  const [moving, setMoving] = useState(false)
-  const others = locations.filter(l => l.id !== placard.location?.id)
-  const Icon = placard.has_nfc ? Nfc : QrCode
-
-  return (
-    <li className="flex items-center gap-2 py-2 text-sm">
-      <Icon className="w-4 h-4 text-stone-400 shrink-0" aria-hidden />
-      <span className="font-mono tracking-wide text-stone-800">{placard.short_code}</span>
-      <span className="text-xs text-stone-500">{placard.has_nfc ? 'QR + tap' : 'QR only'}</span>
-      {others.length > 0 && (
-        <select
-          aria-label={`Move ${placard.short_code}`}
-          value=""
-          disabled={moving}
-          onChange={async (e) => {
-            setMoving(true)
-            try { await onMove(placard, e.target.value) } finally { setMoving(false) }
-          }}
-          className="ml-auto min-w-0 max-w-[45%] rounded-lg border border-stone-300 bg-white px-2 py-1 text-xs text-stone-700 disabled:opacity-50"
-        >
-          <option value="" disabled>{moving ? 'Moving…' : 'Move to…'}</option>
-          {others.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
-        </select>
-      )}
-    </li>
-  )
-}
-
-function RestroomCard({ location, placards, locations, onRename, onMove, onTest, testing }) {
+function RestroomCard({ location, placards, locations, actions, onRename, onTest, testing }) {
   const [editing, setEditing] = useState(false)
 
   return (
@@ -100,7 +73,7 @@ function RestroomCard({ location, placards, locations, onRename, onMove, onTest,
 
       {placards.length ? (
         <ul className="mt-2 divide-y divide-stone-100">
-          {placards.map(p => <PlacardRow key={p.id} placard={p} locations={locations} onMove={onMove} />)}
+          {placards.map(p => <PlacardRow key={p.id} placard={p} locations={locations} {...actions} />)}
         </ul>
       ) : (
         <p className="mt-2 text-sm text-stone-500">
@@ -144,13 +117,12 @@ export default function RestroomsPage() {
     await load()
   }
 
-  const move = async (placard, locationId) => {
-    try {
-      await post(`/placards/${placard.id}/claim/`, { location_id: locationId })
-      await load()
-    } catch (err) {
-      setError(err?.response?.data?.detail || 'Couldn’t move that placard.')
-    }
+  // Each row shows its own errors, so these just throw
+  const actions = {
+    onMove:     (p, locationId) => post(`/placards/${p.id}/claim/`, { location_id: locationId }).then(load),
+    onPosition: (p, position)   => patch(`/dashboard/placards/${p.id}/`, { position }).then(load),
+    onReport:   (p, problem)    => post(`/dashboard/placards/${p.id}/report/`, { problem }).then(load),
+    onRestore:  (p)             => post(`/dashboard/placards/${p.id}/restore/`).then(load),
   }
 
   const test = async (location) => {
@@ -166,7 +138,8 @@ export default function RestroomsPage() {
 
   if (!locations) return <p className="text-stone-500">{error || 'Loading…'}</p>
 
-  const unlinked = placards.filter(p => !p.location)
+  const unlinked  = placards.filter(p => !p.location)
+  const inService = placards.filter(p => !p.retired_at).length
 
   return (
     <div className="space-y-6">
@@ -174,8 +147,8 @@ export default function RestroomsPage() {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Restrooms</h1>
           <p className="mt-1 text-sm text-stone-500">
-            {locations.length} restroom{locations.length !== 1 ? 's' : ''} · {placards.length} placard
-            {placards.length !== 1 ? 's' : ''}
+            {locations.length} restroom{locations.length !== 1 ? 's' : ''} · {inService} placard
+            {inService !== 1 ? 's' : ''}
           </p>
         </div>
         {!adding && (
@@ -202,7 +175,7 @@ export default function RestroomsPage() {
             placards={placards.filter(p => p.location?.id === location.id)}
             locations={locations}
             onRename={rename}
-            onMove={move}
+            actions={actions}
             onTest={test}
             testing={testing === location.id}
           />
@@ -213,7 +186,7 @@ export default function RestroomsPage() {
         <div className="rounded-xl border border-amber-200 bg-amber-50 p-4">
           <p className="text-sm font-semibold text-amber-950">Not linked to a restroom</p>
           <ul className="mt-1 divide-y divide-amber-100">
-            {unlinked.map(p => <PlacardRow key={p.id} placard={p} locations={locations} onMove={move} />)}
+            {unlinked.map(p => <PlacardRow key={p.id} placard={p} locations={locations} {...actions} />)}
           </ul>
         </div>
       )}
