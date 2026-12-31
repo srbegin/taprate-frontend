@@ -1,14 +1,15 @@
 'use client'
 
 // Restrooms: a card per spot the business has, with the placards reporting to it.
-// Cards are read-only until edited (RestroomEditor: rename, move, what each placard
-// covers and asks). Test and missing/damaged are on the read-only side (PlacardRow).
+// Cards are read-only until edited (RestroomEditor: rename, where in the room each
+// placard is, what it asks, move it). Test and missing/damaged are on the read-only side (PlacardRow).
 // No delete yet (soft-delete session).
 
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Pencil, Plus } from 'lucide-react'
 import { useApi } from '@platform/shared/hooks/useApi'
+import { sameName } from '@/components/placards/position'
 import AddPlacardForm from './AddPlacardForm'
 import PlacardRow from './PlacardRow'
 import RestroomEditor from './RestroomEditor'
@@ -111,7 +112,7 @@ export default function RestroomsPage() {
 
   const load = () => Promise.all([get('/dashboard/locations/'), get('/dashboard/placards/')]).then(
     ([locs, plcs]) => {
-      setLocations((locs.items ?? []).sort((a, b) => a.name.localeCompare(b.name)))
+      setLocations((locs.items ?? []).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })))
       setPlacards(plcs.items ?? [])
       setError('')
     },
@@ -125,9 +126,12 @@ export default function RestroomsPage() {
   const save = async (location, { name, placards: edits }) => {
     try {
       if (name) await patch(`/dashboard/locations/${location.id}/`, { name })
-      for (const { placard, locationId, after, fields } of edits) {
-        // Moving is a claim. It takes the stall and steps along in one go.
-        if (locationId) await post(`/placards/${placard.id}/claim/`, { location_id: locationId, ...after })
+      const made = []      // rooms created by this save: two placards can move to the same new one
+      for (const { placard, locationId, roomName, after, fields } of edits) {
+        // Moving is a claim. It takes the place and steps along in one go.
+        const room = locationId || made.find(m => sameName(m.name, roomName))?.id
+        if (room) await post(`/placards/${placard.id}/claim/`, { location_id: room, ...after })
+        else if (roomName) made.push((await post(`/placards/${placard.id}/claim/`, { location_name: roomName, ...after })).location)
         else await patch(`/dashboard/placards/${placard.id}/`, fields)
       }
     } finally {

@@ -1,16 +1,11 @@
 'use client'
 
-// Whole room or a stall, and which steps the placard asks (the rating or the issues
+// Where in the room the placard is, and which steps it asks (the rating or the issues
 // always stays on; comments are extra). Used at setup and when editing on Restrooms. State shape: position.js toOptions().
 
 import { useState } from 'react'
 import Toggle from '@platform/shared/ui/Toggle'
-import { STALLS, STARTING_STEPS } from './position'
-
-const KINDS = [
-  { value: 'room',  label: 'Whole room' },
-  { value: 'stall', label: 'A stall' },
-]
+import { PLACES, STALLS, choosePlace } from './position'
 
 const STEPS = [
   { field: 'ask_rating', label: 'Rating', hint: 'How clean is it?' },
@@ -20,6 +15,7 @@ const STEPS = [
 
 export default function PlacardOptions({ id, value, onChange }) {
   const [blocked, setBlocked] = useState(false)      // tried to turn off both the rating and the issues
+  const place = PLACES.find(p => p.kind === value.kind)
   const set = (fields) => { setBlocked(false); onChange({ ...value, ...fields }) }
 
   const toggle = (field, on) => {
@@ -31,40 +27,42 @@ export default function PlacardOptions({ id, value, onChange }) {
   return (
     <div className="space-y-4">
       <fieldset>
-        <legend className="block text-sm text-stone-900 mb-1.5">What does it cover?</legend>
+        <legend className="block text-sm text-stone-900 mb-1.5">Where in the room is it?</legend>
         <div className="grid grid-cols-2 gap-2">
-          {KINDS.map(k => (
-            <label key={k.value} className={`flex items-center gap-2.5 rounded-lg border px-3 py-2.5 text-sm text-stone-900 cursor-pointer transition-colors ${
-              value.kind === k.value ? 'border-brand-ring bg-brand-ring/10' : 'border-stone-200 bg-white hover:border-stone-400'
+          {PLACES.map(p => (
+            <label key={p.kind} className={`flex items-center gap-2.5 rounded-lg border px-3 py-2.5 text-sm text-stone-900 cursor-pointer transition-colors ${
+              value.kind === p.kind ? 'border-brand-ring bg-brand-ring/10' : 'border-stone-200 bg-white hover:border-stone-400'
             }`}>
-              <input type="radio" name={`${id}-kind`} checked={value.kind === k.value} className="accent-teal-700"
-                onChange={() => set({ kind: k.value, ...STARTING_STEPS[k.value] })} />
-              {k.label}
+              <input type="radio" name={`${id}-place`} checked={value.kind === p.kind} className="accent-teal-700"
+                onChange={() => set(choosePlace(value, p.kind))} />
+              {p.label}
             </label>
           ))}
         </div>
-        {value.kind === 'stall' && (
+        {place?.ask && (
           <div className="mt-3">
-            <label htmlFor={`${id}-stall`} className="block text-sm text-stone-900 mb-1.5">Which stall?</label>
+            <label htmlFor={`${id}-where`} className="block text-sm text-stone-900 mb-1.5">{place.ask}</label>
             <input
-              id={`${id}-stall`}
+              id={`${id}-where`}
               type="text"
               value={value.position}
               maxLength={34}
               onChange={e => set({ position: e.target.value })}
-              placeholder="e.g. Stall 2 or Accessible stall"
+              placeholder={place.placeholder}
               className="w-full rounded-lg bg-white border border-stone-300 px-3 py-2 text-base sm:text-sm text-stone-900 placeholder-stone-400 outline-none focus:border-brand-ring focus:ring-1 focus:ring-brand-ring"
             />
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              {STALLS.map(s => (
-                <button key={s} type="button" onClick={() => set({ position: s })} aria-pressed={value.position === s}
-                  className={`px-3 py-1.5 rounded-full border text-xs transition-colors ${
-                    value.position === s ? 'border-brand-ring bg-brand-ring/10 text-stone-900' : 'border-stone-200 text-stone-600 hover:border-stone-400 hover:text-stone-900'
-                  }`}>
-                  {s}
-                </button>
-              ))}
-            </div>
+            {place.kind === 'stall' && (
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {STALLS.map(s => (
+                  <button key={s} type="button" onClick={() => set({ position: s })} aria-pressed={value.position === s}
+                    className={`px-3 py-1.5 rounded-full border text-xs transition-colors ${
+                      value.position === s ? 'border-brand-ring bg-brand-ring/10 text-stone-900' : 'border-stone-200 text-stone-600 hover:border-stone-400 hover:text-stone-900'
+                    }`}>
+                    {s}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         )}
       </fieldset>

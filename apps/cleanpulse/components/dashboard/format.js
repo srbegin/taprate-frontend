@@ -13,9 +13,10 @@ export function timeAgo(iso) {
 }
 
 // Chips for a restroom's open alerts: issues first (most reported first),
-// then all low ratings folded into one — "Out of soap ×5 · Stall 1, Stall 3",
+// then all low ratings folded into one — "Out of soap ×5 · from Entrance, Stall 3",
 // "2 low ratings · lowest 1★"
-const from = (positions) => (positions?.length ? ` · ${positions.join(', ')}` : '')
+// Non-breaking spaces keep "Stall 12" on one line.
+const from = (positions) => (positions?.length ? ` · from ${positions.map(p => p.replaceAll(' ', '\u00a0')).join(', ')}` : '')
 
 export function alertChips(alerts) {
   const issues = alerts

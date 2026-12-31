@@ -22,7 +22,7 @@ function FirstRun() {
     <div className="max-w-lg">
       <h1 className="text-2xl font-semibold tracking-tight">Set up your first placard</h1>
       <p className="mt-2 text-stone-600 leading-relaxed">
-        Each placard you stick up becomes a restroom here. Two ways to add one:
+        Each placard you stick up reports to a restroom here. Two ways to add one:
       </p>
       <ol className="mt-6 space-y-4">
         <li className="flex gap-3 rounded-xl border border-stone-200 bg-white p-4">
@@ -30,8 +30,8 @@ function FirstRun() {
           <div>
             <p className="font-medium">Scan or tap it with your phone</p>
             <p className="mt-1 text-sm text-stone-600">
-              Point your camera at the placard’s QR code, or hold your phone to it. You’ll be asked which restroom
-              it’s in.
+              Point your camera at the placard’s QR code, or hold your phone to it. You’ll be asked which room
+              it’s in, and where.
             </p>
           </div>
         </li>
@@ -62,7 +62,7 @@ function AttentionCard({ location, onDone, busy }) {
           <ul className="mt-2.5 space-y-1">
             {location.comments.map((c, i) => (
               <li key={i} className="text-sm text-amber-950 break-words">
-                “{c.comment}”{c.position && <span className="text-xs text-amber-800"> · {c.position}</span>}
+                “{c.comment}”{c.position && <span className="text-xs text-amber-800"> · from <span className="whitespace-nowrap">{c.position}</span></span>}
               </li>
             ))}
           </ul>

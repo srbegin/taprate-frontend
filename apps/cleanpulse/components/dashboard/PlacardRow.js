@@ -61,8 +61,8 @@ export default function PlacardRow({ placard, linkTo, onMove, onTest, onReport, 
 
   return (
     <li className="py-3 text-sm">
-      <p className="font-medium text-stone-900">
-        {placard.location ? placard.position || 'Whole room' : 'Placard'}
+      <p className={`font-medium ${placard.position || !placard.location ? 'text-stone-900' : 'text-amber-800'}`}>
+        {placard.position || (placard.location ? 'Placement not set' : 'Placard')}
       </p>
       <Facts rows={[
         ['Code', <span key="code" className="font-mono tracking-wide">{placard.short_code}</span>],
@@ -119,7 +119,7 @@ export default function PlacardRow({ placard, linkTo, onMove, onTest, onReport, 
 
       {reporting && (
         <div data-card-control className="mt-2 cursor-default rounded-lg border border-stone-200 bg-stone-50 p-3">
-          <p className="font-medium text-stone-900">What happened to {placard.position || placard.short_code}?</p>
+          <p className="font-medium text-stone-900">What happened to {placard.position ? `the ${placard.position} placard` : placard.short_code}?</p>
           <div className="mt-2 grid gap-2">
             <button disabled={busy} onClick={() => run(() => onReport(placard, 'missing'))} className={`${SMALL} text-left`}>
               <span className="block font-medium text-stone-900">It’s missing</span>
